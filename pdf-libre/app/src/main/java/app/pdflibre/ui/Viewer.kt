@@ -205,7 +205,13 @@ fun ViewerScreen(vm: AppViewModel) {
                 for (i in 0 until k) accNew += newW * s.sizes[i].second / s.sizes[i].first + spacingPx
                 val absNew = accNew + frac * newW * s.sizes[k].second / s.sizes[k].first - cen.y
                 zoom = nz
-                val dy = absNew - abs - pan.y
+                // LazyColumn conserva (página, desfase interno): al crecer las páginas anteriores, el contenido
+                // ya se reubica solo. Hay que descontar ese corrimiento automático para no pasarse de largo.
+                var autoShift = 0f
+                for (i in 0 until listState.firstVisibleItemIndex.coerceAtMost(s.sizes.size)) {
+                    autoShift += (newW - curW) * s.sizes[i].second / s.sizes[i].first
+                }
+                val dy = absNew - abs - autoShift - pan.y
                 if (dy != 0f) scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { listState.scrollBy(dy) }
             }
 
