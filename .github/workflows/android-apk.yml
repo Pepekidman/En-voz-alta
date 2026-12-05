@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -29,3 +29,12 @@ jobs:
         with:
           name: imprimir-libre-apk
           path: ImprimirApp/app/build/outputs/apk/release/app-release.apk
+      - name: Guardar APK en la rama
+        working-directory: .
+        run: |
+          mkdir -p ImprimirApp/dist
+          cp ImprimirApp/app/build/outputs/apk/release/app-release.apk ImprimirApp/dist/imprimir-libre.apk
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -f ImprimirApp/dist/imprimir-libre.apk
+          git diff --cached --quiet || (git commit -m "APK compilado por CI" && git push origin HEAD:${{ github.ref_name }})
