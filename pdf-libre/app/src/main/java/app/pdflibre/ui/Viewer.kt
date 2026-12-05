@@ -30,6 +30,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -132,12 +133,16 @@ fun ViewerScreen(vm: AppViewModel) {
                 },
                 actions = {
                     TextButton(onClick = { vm.save() }, enabled = vm.hasPendingChanges || s.sourceUri == null) { Text("Guardar") }
+                    IconButton(onClick = { vm.share() }) { Icon(Icons.Default.Share, "Compartir") }
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Más") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             @Composable fun item(t: String, f: () -> Unit) = DropdownMenuItem(text = { Text(t) }, onClick = { menu = false; f() })
                             item("Guardar como…") { vm.requestSaveAs() }
-                            item("Compartir") { vm.share() }
+                            item("Compartir con otras apps") { vm.share() }
+                            item("Imprimir / Guardar como PDF") {
+                                vm.prepareExport { file, name -> printPdf(ctx, file, name) }
+                            }
                             item("Buscar texto") { showSearch = true }
                             item("Ir a página…") { showGoTo = true }
                             item("Organizar páginas") { vm.requestOrganize() }
@@ -167,21 +172,41 @@ fun ViewerScreen(vm: AppViewModel) {
             val wPx = constraints.maxWidth.toFloat()
             val spacingPx = with(density) { 8.dp.toPx() }
             val pageWpx = wPx * zoom
+            val widthHolder = remember { floatArrayOf(0f) }
+            widthHolder[0] = pageWpx
 
             fun transform(zc: Float, pan: Offset, cen: Offset) {
                 val old = zoom
                 val nz = (old * zc).coerceIn(1f, 12f)
                 val ratio = nz / old
                 panX = (cen.x - (cen.x - panX) * ratio + pan.x).coerceIn(-(wPx * (nz - 1f)), 0f)
-                // desplazamiento vertical absoluto actual (aprox.) para mantener el punto bajo los dedos
+                // Mantiene bajo los dedos el mismo punto del documento. Las páginas escalan con el zoom pero
+                // los espacios entre ellas no, así que se localiza la página bajo el centroide y se
+                // recalcula su posición exacta con el ancho nuevo.
+                val curW = widthHolder[0]
+                val newW = wPx * nz
                 var abs = listState.firstVisibleItemScrollOffset.toFloat()
                 for (i in 0 until listState.firstVisibleItemIndex.coerceAtMost(s.sizes.size)) {
                     val (w, h) = s.sizes[i]
-                    abs += old * wPx * h / w + spacingPx
+                    abs += curW * h / w + spacingPx
                 }
+                val point = abs + cen.y
+                var acc = spacingPx // el contenido empieza tras el relleno superior
+                var k = 0
+                var frac = 0f
+                for (i in s.sizes.indices) {
+                    val h = curW * s.sizes[i].second / s.sizes[i].first
+                    k = i
+                    if (point <= acc + h) { frac = ((point - acc) / h).coerceIn(0f, 1f); break }
+                    frac = 1f
+                    acc += h + spacingPx
+                }
+                var accNew = spacingPx
+                for (i in 0 until k) accNew += newW * s.sizes[i].second / s.sizes[i].first + spacingPx
+                val absNew = accNew + frac * newW * s.sizes[k].second / s.sizes[k].first - cen.y
                 zoom = nz
-                val dy = -pan.y + (abs + cen.y) * (ratio - 1f)
-                if (dy != 0f) scope.launch { listState.scrollBy(dy) }
+                val dy = absNew - abs - pan.y
+                if (dy != 0f) scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { listState.scrollBy(dy) }
             }
 
             Box(

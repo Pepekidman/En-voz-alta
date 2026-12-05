@@ -312,6 +312,13 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Aplica las anotaciones pendientes y entrega el archivo listo (para imprimir). */
+    fun prepareExport(onReady: (File, String) -> Unit) = launchBusy("Preparando…") {
+        commit()
+        val s = session ?: return@launchBusy
+        onReady(s.work, ensurePdfName(s.name))
+    }
+
     fun share() = launchBusy("Preparando…") {
         commit()
         val s = session ?: return@launchBusy
