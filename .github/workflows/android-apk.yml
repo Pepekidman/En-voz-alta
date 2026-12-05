@@ -38,3 +38,10 @@ jobs:
           git config user.email "github-actions@users.noreply.github.com"
           git add -f ImprimirApp/dist/imprimir-libre.apk
           git diff --cached --quiet || (git commit -m "APK compilado por CI" && git push origin HEAD:${{ github.ref_name }})
+      - name: Publicar en Releases
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete apk-latest --cleanup-tag -y || true
+          gh release create apk-latest ImprimirApp/dist/imprimir-libre.apk --prerelease --target ${{ github.sha }} --title "Imprimir Libre (APK)" --notes "APK de Imprimir Libre compilado automáticamente."
