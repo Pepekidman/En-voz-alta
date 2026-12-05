@@ -1,4 +1,4 @@
-@file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, kotlinx.coroutines.FlowPreview::class)
 package app.pdflibre.ui
 
 import android.graphics.Bitmap
@@ -49,6 +49,12 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -60,6 +66,8 @@ import app.pdflibre.*
 import kotlinx.coroutines.launch
 import kotlin.math.ceil
 import kotlin.math.roundToInt
+
+private class Detail(val bmp: Bitmap, val left: Int, val top: Int, val pw: Float)
 
 private class TextReq(val page: Int, val pos: Offset, val editing: TextAnnot?)
 
@@ -78,6 +86,7 @@ fun ViewerScreen(vm: AppViewModel) {
     val listState = rememberLazyListState()
 
     var zoom by remember { mutableFloatStateOf(1f) }
+    var viewport by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
     var panX by remember { mutableFloatStateOf(0f) }
     var menu by remember { mutableStateOf(false) }
     var showExit by remember { mutableStateOf(false) }
@@ -150,6 +159,10 @@ fun ViewerScreen(vm: AppViewModel) {
                 .fillMaxSize()
                 .background(Color(0xFF3A3A3A))
                 .clipToBounds()
+                .onGloballyPositioned { c ->
+                    val p = c.positionInWindow()
+                    viewport = androidx.compose.ui.geometry.Rect(p.x, p.y, p.x + c.size.width, p.y + c.size.height)
+                }
         ) {
             val wPx = constraints.maxWidth.toFloat()
             val spacingPx = with(density) { 8.dp.toPx() }
@@ -157,7 +170,7 @@ fun ViewerScreen(vm: AppViewModel) {
 
             fun transform(zc: Float, pan: Offset, cen: Offset) {
                 val old = zoom
-                val nz = (old * zc).coerceIn(1f, 5f)
+                val nz = (old * zc).coerceIn(1f, 12f)
                 val ratio = nz / old
                 panX = (cen.x - (cen.x - panX) * ratio + pan.x).coerceIn(-(wPx * (nz - 1f)), 0f)
                 // desplazamiento vertical absoluto actual (aprox.) para mantener el punto bajo los dedos
@@ -208,7 +221,7 @@ fun ViewerScreen(vm: AppViewModel) {
                 ) {
                     items(s.pageCount, key = { "${s.work.name}:$it" }) { i ->
                         PageView(
-                            vm = vm, index = i, size = s.sizes[i], renderer = s.renderer, pw = pageWpx,
+                            vm = vm, index = i, size = s.sizes[i], renderer = s.renderer, pw = pageWpx, viewport = { viewport },
                             onNewText = { pos -> textReq = TextReq(i, pos, null) },
                             onEditText = { a -> textReq = TextReq(a.page, a.pos, a) },
                             onSign = { pos, aspect ->
@@ -334,6 +347,7 @@ private fun PageView(
     size: Pair<Float, Float>,
     renderer: PageRenderer,
     pw: Float,
+    viewport: () -> androidx.compose.ui.geometry.Rect,
     onNewText: (Offset) -> Unit,
     onEditText: (TextAnnot) -> Unit,
     onSign: (Offset, Float) -> Unit,
@@ -348,6 +362,37 @@ private fun PageView(
     LaunchedEffect(renderer, bucket, index) {
         val b = runCatching { renderer.render(index, bucket) }.getOrNull()
         if (b != null) bmp = b
+    }
+
+    // Detalle nítido: cuando el zoom supera la resolución del bitmap base, se re-renderiza solo la zona visible
+    var pageOrigin by remember { mutableStateOf(Offset.Zero) }
+    var detail by remember(renderer, index) { mutableStateOf<Detail?>(null) }
+    LaunchedEffect(renderer, index, pw, bucket) {
+        if (pw <= bucket) { detail = null; return@LaunchedEffect }
+        snapshotFlow {
+            val v = viewport()
+            val o = pageOrigin
+            val l = kotlin.math.max(v.left - o.x, 0f)
+            val t = kotlin.math.max(v.top - o.y, 0f)
+            val r = kotlin.math.min(v.right - o.x, pw)
+            val b = kotlin.math.min(v.bottom - o.y, ph)
+            if (r - l < 2f || b - t < 2f) null
+            else {
+                val g = 64
+                val gl = (kotlin.math.floor((l - g) / g).toInt() * g).coerceAtLeast(0)
+                val gt = (kotlin.math.floor((t - g) / g).toInt() * g).coerceAtLeast(0)
+                val gr = (kotlin.math.ceil((r + g) / g).toInt() * g).coerceAtMost(kotlin.math.ceil(pw).toInt())
+                val gb = (kotlin.math.ceil((b + g) / g).toInt() * g).coerceAtMost(kotlin.math.ceil(ph).toInt())
+                listOf(gl, gt, gr, gb)
+            }
+        }.distinctUntilChanged().debounce(120).collectLatest { box ->
+            if (box == null) return@collectLatest
+            val cur = detail
+            if (cur != null && cur.pw == pw && box[0] >= cur.left && box[1] >= cur.top &&
+                box[2] <= cur.left + cur.bmp.width && box[3] <= cur.top + cur.bmp.height) return@collectLatest
+            val bmp = runCatching { renderer.renderRegion(index, pw, box[0], box[1], box[2] - box[0], box[3] - box[1]) }.getOrNull()
+            if (bmp != null) detail = Detail(bmp, box[0], box[1], pw)
+        }
     }
 
     val paint = remember { newTextPaint() }
@@ -443,12 +488,19 @@ private fun PageView(
         }
     }
 
-    Box(Modifier.size(wDp, hDp).background(Color.White)) {
+    Box(Modifier.size(wDp, hDp).background(Color.White).onGloballyPositioned { pageOrigin = it.positionInWindow() }) {
         bmp?.let { b ->
             val img = remember(b) { b.asImageBitmap() }
             Image(img, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
         }
         Canvas(Modifier.fillMaxSize()) {
+            detail?.takeIf { it.pw == pw }?.let { d ->
+                drawImage(
+                    d.bmp.asImageBitmap(),
+                    dstOffset = androidx.compose.ui.unit.IntOffset(d.left, d.top),
+                    dstSize = androidx.compose.ui.unit.IntSize(d.bmp.width, d.bmp.height),
+                )
+            }
             for (a in list) drawAnnot(a, pw, ph, paint)
             if (stroke.isNotEmpty()) {
                 val wpx = (if (tool == Tool.HIGHLIGHT) vm.highlightWidth else vm.penWidth) / 1000f * pw

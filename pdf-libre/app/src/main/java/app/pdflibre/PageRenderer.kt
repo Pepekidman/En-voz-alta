@@ -69,6 +69,31 @@ class PageRenderer(val file: File) {
         }
     }
 
+    /**
+     * Renderiza solo una región de la página a la resolución real: la página completa mediría [pageWpx] píxeles
+     * de ancho y se recorta el rectángulo (left, top, w, h) de ese lienzo. Sirve para zoom nítido en planos.
+     */
+    suspend fun renderRegion(index: Int, pageWpx: Float, left: Int, top: Int, w: Int, h: Int): Bitmap? = mutex.withLock {
+        if (closed || w <= 0 || h <= 0) return@withLock null
+        withContext(Dispatchers.IO) {
+            renderer.openPage(index).use { p ->
+                try {
+                    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                    bmp.eraseColor(Color.WHITE)
+                    val s = pageWpx / p.width
+                    val m = android.graphics.Matrix()
+                    m.setScale(s, s)
+                    m.postTranslate(-left.toFloat(), -top.toFloat())
+                    p.render(bmp, null, m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    bmp
+                } catch (e: OutOfMemoryError) {
+                    synchronized(cache) { cache.evictAll() }
+                    null
+                }
+            }
+        }
+    }
+
     suspend fun close() {
         mutex.withLock {
             if (closed) return
