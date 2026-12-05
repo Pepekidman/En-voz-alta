@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Imprimir" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">#FF1B5E8C</item>
+        <item name="android:windowBackground">#FFFAFAFA</item>
+    </style>
+</resources>
