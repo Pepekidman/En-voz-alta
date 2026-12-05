@@ -1,0 +1,30 @@
+name: PDF Libre APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'pdf-libre/**'
+      - '.github/workflows/pdf-libre-apk.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pdf-libre
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Pruebas del motor PDF
+        run: ./gradlew testDebugUnitTest --no-daemon
+      - name: Compilar APK
+        run: ./gradlew assembleRelease --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pdf-libre-apk
+          path: pdf-libre/app/build/outputs/apk/release/*.apk
