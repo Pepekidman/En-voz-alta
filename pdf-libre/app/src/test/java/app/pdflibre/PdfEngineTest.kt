@@ -93,6 +93,12 @@ class PdfEngineTest {
             assertEquals(180, d.getPage(3).rotation)
             assertEquals(0, d.getPage(4).rotation) // 90 + 270
         }
+        // duplicados con rotación: cada copia = rotación original + la pedida
+        val dup = File(out, "dup.pdf")
+        PdfEngine.rebuild(src, dup, listOf(PageSpec(1, 90), PageSpec(1, 90), PageSpec(0, 90)))
+        PDDocument.load(dup).use { d ->
+            assertEquals(listOf(180, 180, 90), (0 until 3).map { d.getPage(it).rotation })
+        }
         // extraer
         val ex = File(out, "extract.pdf")
         PdfEngine.rebuild(src, ex, listOf(PageSpec(3), PageSpec(1)))

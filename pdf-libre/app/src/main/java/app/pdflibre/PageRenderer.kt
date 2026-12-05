@@ -33,6 +33,7 @@ class PageRenderer(val file: File) {
 
     /** Tamaño en puntos de cada página, tal como se muestra (ya con la rotación aplicada). */
     suspend fun sizes(): List<Pair<Float, Float>> = mutex.withLock {
+        if (closed) return@withLock emptyList()
         withContext(Dispatchers.IO) {
             (0 until pageCount).map { i ->
                 renderer.openPage(i).use { p -> p.width.toFloat().coerceAtLeast(1f) to p.height.toFloat().coerceAtLeast(1f) }
@@ -48,12 +49,21 @@ class PageRenderer(val file: File) {
             synchronized(cache) { cache.get(key) }?.let { return@withLock it }
             withContext(Dispatchers.IO) {
                 renderer.openPage(index).use { p ->
-                    val h = (widthPx.toFloat() * p.height / p.width).toInt().coerceAtLeast(1)
-                    val bmp = Bitmap.createBitmap(widthPx, h, Bitmap.Config.ARGB_8888)
-                    bmp.eraseColor(Color.WHITE)
-                    p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                    synchronized(cache) { cache.put(key, bmp) }
-                    bmp
+                    // limita el tamaño del bitmap (~40 MP) para no agotar la memoria
+                    val ratio = p.height.toFloat() / p.width
+                    var w = widthPx
+                    while (w.toLong() * (w * ratio).toLong() > 40_000_000L && w > 64) w = (w * 0.8f).toInt()
+                    val h = (w * ratio).toInt().coerceAtLeast(1)
+                    try {
+                        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                        bmp.eraseColor(Color.WHITE)
+                        p.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        synchronized(cache) { cache.put(key, bmp) }
+                        bmp
+                    } catch (e: OutOfMemoryError) {
+                        synchronized(cache) { cache.evictAll() }
+                        null
+                    }
                 }
             }
         }

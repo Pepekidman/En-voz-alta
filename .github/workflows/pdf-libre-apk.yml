@@ -1,5 +1,8 @@
 name: PDF Libre APK
 
+permissions:
+  contents: read
+
 on:
   workflow_dispatch:
   push:

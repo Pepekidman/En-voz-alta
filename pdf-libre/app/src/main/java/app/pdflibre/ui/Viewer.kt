@@ -106,7 +106,7 @@ fun ViewerScreen(vm: AppViewModel) {
     }
 
     val tryClose = { if (vm.hasPendingChanges) showExit = true else vm.closeDocument() }
-    BackHandler(onBack = tryClose)
+    BackHandler { if (vm.busy == null) tryClose() }
 
     Scaffold(
         topBar = {
@@ -174,7 +174,12 @@ fun ViewerScreen(vm: AppViewModel) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .pointerInput(wPx, s.pageCount) {
+                    .pointerInput(wPx, vm.tool == Tool.VIEW) {
+                        if (vm.tool == Tool.VIEW) detectTapGestures(onDoubleTap = { p ->
+                            if (zoom > 1.05f) { zoom = 1f; panX = 0f } else transform(2.5f, Offset.Zero, p)
+                        })
+                    }
+                    .pointerInput(wPx, s.work) {
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                             do {
@@ -201,17 +206,13 @@ fun ViewerScreen(vm: AppViewModel) {
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(vertical = 8.dp),
                 ) {
-                    items(s.pageCount, key = { it }) { i ->
+                    items(s.pageCount, key = { "${s.work.name}:$it" }) { i ->
                         PageView(
                             vm = vm, index = i, size = s.sizes[i], renderer = s.renderer, pw = pageWpx,
                             onNewText = { pos -> textReq = TextReq(i, pos, null) },
                             onEditText = { a -> textReq = TextReq(a.page, a.pos, a) },
                             onSign = { pos, aspect ->
                                 if (vm.signature == null) showSigPad = true else vm.placeSignature(i, pos, aspect)
-                            },
-                            onDoubleTap = { local ->
-                                if (zoom > 1.05f) { zoom = 1f; panX = 0f }
-                                else transform(2.5f, Offset.Zero, Offset(local.x + panX, local.y))
                             },
                         )
                     }
@@ -336,7 +337,6 @@ private fun PageView(
     onNewText: (Offset) -> Unit,
     onEditText: (TextAnnot) -> Unit,
     onSign: (Offset, Float) -> Unit,
-    onDoubleTap: (Offset) -> Unit,
 ) {
     val density = LocalDensity.current
     val ph = pw * size.second / size.first
@@ -344,7 +344,7 @@ private fun PageView(
     val hDp = with(density) { ph.toDp() }
     val bucket = (ceil(pw / 256f) * 256f).toInt().coerceIn(256, 2560)
 
-    var bmp by remember { mutableStateOf<Bitmap?>(null) }
+    var bmp by remember(renderer, index) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(renderer, bucket, index) {
         val b = runCatching { renderer.render(index, bucket) }.getOrNull()
         if (b != null) bmp = b
@@ -363,9 +363,9 @@ private fun PageView(
     fun hit(p: Offset): Annot? = listNow.lastOrNull { annotHit(it, p, pw, ph, paint, slop) }
 
     val gestures: Modifier = when (tool) {
-        Tool.VIEW -> Modifier.pointerInput(pw) { detectTapGestures(onDoubleTap = { onDoubleTap(it) }) }
+        Tool.VIEW -> Modifier
 
-        Tool.PEN, Tool.HIGHLIGHT -> Modifier.pointerInput(tool, pw) {
+        Tool.PEN, Tool.HIGHLIGHT -> Modifier.pointerInput(tool, pw, ph) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = true)
                 down.consume()
@@ -393,20 +393,20 @@ private fun PageView(
             }
         }
 
-        Tool.TEXT -> Modifier.pointerInput(tool, pw) {
+        Tool.TEXT -> Modifier.pointerInput(tool, pw, ph) {
             detectTapGestures { p ->
                 val t = hit(p)
                 if (t is TextAnnot) onEditText(t) else onNewText(norm(p))
             }
         }
 
-        Tool.SIGN -> Modifier.pointerInput(tool, pw) { detectTapGestures { p -> onSign(norm(p), aspect) } }
+        Tool.SIGN -> Modifier.pointerInput(tool, pw, ph) { detectTapGestures { p -> onSign(norm(p), aspect) } }
 
         Tool.MOVE -> Modifier
-            .pointerInput(tool, pw) {
+            .pointerInput(tool, pw, ph) {
                 detectTapGestures { p -> vm.selectedId = hit(p)?.id }
             }
-            .pointerInput(tool, pw) {
+            .pointerInput(tool, pw, ph) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = true)
                     val target = hit(down.position) ?: return@awaitEachGesture
@@ -426,7 +426,7 @@ private fun PageView(
                 }
             }
 
-        Tool.ERASE -> Modifier.pointerInput(tool, pw) {
+        Tool.ERASE -> Modifier.pointerInput(tool, pw, ph) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = true)
                 down.consume()

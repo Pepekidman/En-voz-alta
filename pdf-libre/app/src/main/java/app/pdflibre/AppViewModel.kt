@@ -17,6 +17,8 @@ import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -69,11 +71,15 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun toast(msg: String) { message = msg }
 
+    private val opMutex = Mutex()
+
+    /** Ejecuta una operación a la vez; si ya hay una en curso, se ignora la nueva. */
     private fun launchBusy(text: String, block: suspend () -> Unit) {
+        if (busy != null) return
+        busy = text
         viewModelScope.launch {
-            busy = text
             try {
-                block()
+                opMutex.withLock { block() }
             } catch (e: Throwable) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 message = "Error: ${e.message ?: e.javaClass.simpleName}"
@@ -97,7 +103,20 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------------------ abrir / cerrar
 
-    fun openUri(uri: Uri) = launchBusy("Abriendo…") {
+    /** Documento que el usuario quiere abrir pero hay cambios sin guardar en el actual. */
+    var pendingOpen by mutableStateOf<Uri?>(null)
+
+    fun openUri(uri: Uri) {
+        if (session != null && hasPendingChanges) pendingOpen = uri else doOpen(uri)
+    }
+
+    fun confirmPendingOpen() {
+        val u = pendingOpen ?: return
+        pendingOpen = null
+        doOpen(u)
+    }
+
+    private fun doOpen(uri: Uri) = launchBusy("Abriendo…") {
         val name = app.displayName(uri)
         val f = app.newWorkFile()
         try {
@@ -122,6 +141,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         } catch (e: SecurityException) {
             passwordRequest = PasswordRequest(f, name, uri)
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             f.delete()
             message = "No se pudo abrir el PDF (¿está dañado?)"
         }
@@ -223,6 +243,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun save() = launchBusy("Guardando…") {
+        closeAfterSave = false
         commit()
         val s = session ?: return@launchBusy
         val uri = s.sourceUri
@@ -242,11 +263,14 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun requestSaveAs() = launchBusy("Preparando…") {
+        closeAfterSave = false
         commit()
         saveAsRequest = ensurePdfName(session?.name ?: "documento.pdf")
     }
 
     fun saveAs(uri: Uri) = launchBusy("Guardando…") {
+        val closeAfter = closeAfterSave
+        closeAfterSave = false
         commit()
         val s = session ?: return@launchBusy
         app.copyFileToUri(s.work, uri)
@@ -258,7 +282,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         recents = recentsStore.add(uri, name)
         unsaved = false
         message = "Guardado como $name"
-        if (closeAfterSave) { closeAfterSave = false; closeDocument() }
+        if (closeAfter) closeDocument()
     }
 
     fun cancelSaveAs() { closeAfterSave = false }
@@ -353,8 +377,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
 
     suspend fun search(q: String): List<Pair<Int, String>> {
         val s = session ?: return emptyList()
-        commit()
-        return PdfEngine.search(session?.work ?: s.work, q)
+        return PdfEngine.search(s.work, q)
     }
 
     // ------------------------------------------------------------ anotaciones

@@ -9,7 +9,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-fun Context.workDir(): File = File(cacheDir, "work").apply { mkdirs() }
+// En filesDir (no en caché) para que el sistema no borre documentos con cambios sin guardar
+fun Context.workDir(): File = File(filesDir, "work").apply { mkdirs() }
 
 fun Context.newWorkFile(ext: String = ".pdf"): File = File.createTempFile("doc", ext, workDir())
 
@@ -22,6 +23,13 @@ suspend fun Context.copyFileToUri(src: File, uri: Uri, truncate: Boolean = true)
     val out = contentResolver.openOutputStream(uri, if (truncate) "wt" else "w")
         ?: error("No se pudo escribir el archivo")
     out.use { o -> src.inputStream().use { i -> i.copyTo(o) } }
+    if (truncate) {
+        // Comprueba que el destino quedó completo (no hay escritura atómica vía SAF)
+        val len = runCatching { contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } }.getOrNull()
+        if (len != null && len >= 0 && len != src.length()) {
+            error("La escritura quedó incompleta (¿poco espacio?). El archivo original puede estar dañado: usa «Guardar como»")
+        }
+    }
 }
 
 fun Context.displayName(uri: Uri): String {

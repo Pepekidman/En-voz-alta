@@ -90,6 +90,16 @@ private fun Root(vm: AppViewModel) {
         }
     }
 
+    vm.pendingOpen?.let {
+        AlertDialog(
+            onDismissRequest = { vm.pendingOpen = null },
+            title = { Text("Cambios sin guardar") },
+            text = { Text("El documento actual tiene cambios sin guardar. Si abres otro, se perderán.") },
+            confirmButton = { TextButton(onClick = { vm.confirmPendingOpen() }) { Text("Descartar y abrir") } },
+            dismissButton = { TextButton(onClick = { vm.pendingOpen = null }) { Text("Cancelar") } },
+        )
+    }
+
     vm.passwordRequest?.let { req ->
         var pw by remember(req) { mutableStateOf("") }
         AlertDialog(

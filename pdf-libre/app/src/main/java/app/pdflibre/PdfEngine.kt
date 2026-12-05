@@ -7,6 +7,7 @@ import android.graphics.Matrix as AMatrix
 import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
 import com.tom_roush.pdfbox.cos.COSDictionary
+import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.multipdf.PDFMergerUtility
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -21,6 +22,7 @@ import com.tom_roush.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.util.Matrix
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.max
@@ -36,7 +38,7 @@ object PdfEngine {
 
     /** Estampa las anotaciones en el contenido de las páginas y guarda el resultado en [dst]. */
     suspend fun applyAnnots(src: File, dst: File, annots: List<Annot>) = withContext(Dispatchers.IO) {
-        PDDocument.load(src).use { doc ->
+        PDDocument.load(src, MemoryUsageSetting.setupMixed(32L * 1024 * 1024)).use { doc ->
             if (doc.isEncrypted) doc.isAllSecurityToBeRemoved = true
             val font = PDType1Font.HELVETICA
             annots.groupBy { it.page }.toSortedMap().forEach { (pi, list) ->
@@ -100,13 +102,17 @@ object PdfEngine {
     /** Sustituye los caracteres que la fuente estándar (WinAnsi) no puede codificar. */
     fun sanitize(font: PDFont, text: String): String {
         val sb = StringBuilder()
-        for (ch in text) {
-            if (ch == '\t') { sb.append("    "); continue }
-            if (ch == '\r') continue
-            if (ch == '\n') { sb.append(ch); continue }
+        var i = 0
+        while (i < text.length) {
+            val cp = text.codePointAt(i)
+            i += Character.charCount(cp)
+            if (cp == '\t'.code) { sb.append("    "); continue }
+            if (cp == '\r'.code) continue
+            if (cp == '\n'.code) { sb.append('\n'); continue }
+            val str = String(Character.toChars(cp))
             try {
-                font.encode(ch.toString())
-                sb.append(ch)
+                font.encode(str)
+                sb.append(str)
             } catch (e: Exception) {
                 sb.append('?')
             }
@@ -151,7 +157,7 @@ object PdfEngine {
     /** Reconstruye el documento con las páginas indicadas, en ese orden y con la rotación adicional dada. */
     suspend fun rebuild(src: File, dst: File, specs: List<PageSpec>) = withContext(Dispatchers.IO) {
         require(specs.isNotEmpty()) { "El documento debe tener al menos una página" }
-        PDDocument.load(src).use { doc ->
+        PDDocument.load(src, MemoryUsageSetting.setupMixed(32L * 1024 * 1024)).use { doc ->
             if (doc.isEncrypted) doc.isAllSecurityToBeRemoved = true
             val originals = (0 until doc.numberOfPages).map { doc.getPage(it) }
             // Fija los atributos heredables antes de separar las páginas del árbol
@@ -161,7 +167,11 @@ object PdfEngine {
                 p.cropBox = p.cropBox
                 p.rotation = p.rotation
             }
-            val blankSize = originals.firstOrNull()?.let { it.cropBox ?: it.mediaBox } ?: PDRectangle.A4
+            val baseRot = originals.map { it.rotation }
+            val blankSize = originals.firstOrNull()?.let { p ->
+                val b = p.cropBox ?: p.mediaBox
+                if (p.rotation % 180 != 0) PDRectangle(b.height, b.width) else PDRectangle(b.width, b.height)
+            } ?: PDRectangle.A4
             while (doc.numberOfPages > 0) doc.removePage(0)
             val used = HashSet<Int>()
             for (s in specs) {
@@ -173,8 +183,18 @@ object PdfEngine {
                     // página repetida: copia superficial del diccionario (comparte contenido y recursos)
                     PDPage(COSDictionary(originals[s.orig].cosObject))
                 }
-                page.rotation = (((page.rotation + s.rotation) % 360) + 360) % 360
+                val base = if (s.orig in baseRot.indices) baseRot[s.orig] else 0
+                page.rotation = (((base + s.rotation) % 360) + 360) % 360
                 doc.addPage(page)
+            }
+            // Si se descartaron páginas, quita las referencias (marcadores, destinos, formularios...) que apuntarían a ellas
+            if (specs.mapNotNull { it.orig.takeIf { o -> o >= 0 } }.toSet().size < originals.size) {
+                val cat = doc.documentCatalog
+                cat.documentOutline = null
+                cat.names = null
+                cat.acroForm = null
+                listOf(COSName.DESTS, COSName.STRUCT_TREE_ROOT, COSName.OPEN_ACTION, COSName.THREADS, COSName.PAGE_LABELS)
+                    .forEach { cat.cosObject.removeItem(it) }
             }
             doc.save(dst)
         }
@@ -185,7 +205,12 @@ object PdfEngine {
         val m = PDFMergerUtility()
         files.forEach { m.addSource(it) }
         m.destinationFileName = dst.absolutePath
-        m.mergeDocuments(MemoryUsageSetting.setupMixed(48L * 1024 * 1024))
+        try {
+            m.mergeDocuments(MemoryUsageSetting.setupMixed(48L * 1024 * 1024))
+        } catch (e: Throwable) {
+            dst.delete()
+            throw e
+        }
     }
 
     suspend fun blank(dst: File) = withContext(Dispatchers.IO) {
@@ -206,14 +231,15 @@ object PdfEngine {
     /** Devuelve, para cada página que contiene [query], un fragmento de texto. */
     suspend fun search(src: File, query: String, limit: Int = 200): List<Pair<Int, String>> = withContext(Dispatchers.IO) {
         val results = mutableListOf<Pair<Int, String>>()
-        val q = query.trim()
+        val q = query.trim().replace(Regex("\\s+"), " ")
         if (q.isEmpty()) return@withContext results
-        PDDocument.load(src).use { doc ->
+        PDDocument.load(src, MemoryUsageSetting.setupMixed(32L * 1024 * 1024)).use { doc ->
             val stripper = PDFTextStripper()
             for (p in 1..doc.numberOfPages) {
                 stripper.startPage = p
                 stripper.endPage = p
-                val text = runCatching { stripper.getText(doc) }.getOrDefault("")
+                kotlin.coroutines.coroutineContext.ensureActive()
+                val text = runCatching { stripper.getText(doc) }.getOrDefault("").replace(Regex("\\s+"), " ")
                 val idx = text.indexOf(q, ignoreCase = true)
                 if (idx >= 0) {
                     val from = max(0, idx - 30)
@@ -234,7 +260,7 @@ object PdfEngine {
         cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
         if (opts.outWidth <= 0 || opts.outHeight <= 0) return null
         var sample = 1
-        while (max(opts.outWidth, opts.outHeight) / (sample * 2) >= maxSide) sample *= 2
+        while (max(opts.outWidth, opts.outHeight) / sample > maxSide) sample *= 2
         val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
         var bmp = cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, decodeOpts) } ?: return null
         val orientation = runCatching {
@@ -261,7 +287,7 @@ object PdfEngine {
     /** Una imagen por página. fitImage=true: la página toma la proporción de la imagen; si no, A4 con la imagen centrada. */
     suspend fun imagesToPdf(context: Context, uris: List<Uri>, dst: File, fitImage: Boolean) = withContext(Dispatchers.IO) {
         require(uris.isNotEmpty()) { "Agrega al menos una imagen" }
-        PDDocument().use { doc ->
+        PDDocument(MemoryUsageSetting.setupMixed(32L * 1024 * 1024)).use { doc ->
             for (uri in uris) {
                 val bmp = decodeBitmap(context, uri, 2400) ?: error("No se pudo leer una de las imágenes")
                 val pw: Float
@@ -282,11 +308,14 @@ object PdfEngine {
                 val scale = min((pw - 2 * margin) / bmp.width, (ph - 2 * margin) / bmp.height)
                 val iw = bmp.width * scale
                 val ih = bmp.height * scale
-                val img = JPEGFactory.createFromImage(doc, bmp, 0.88f)
-                PDPageContentStream(doc, page).use { cs ->
-                    cs.drawImage(img, (pw - iw) / 2f, (ph - ih) / 2f, iw, ih)
+                try {
+                    val img = JPEGFactory.createFromImage(doc, bmp, 0.88f)
+                    PDPageContentStream(doc, page).use { cs ->
+                        cs.drawImage(img, (pw - iw) / 2f, (ph - ih) / 2f, iw, ih)
+                    }
+                } finally {
+                    bmp.recycle()
                 }
-                bmp.recycle()
             }
             doc.save(dst)
         }

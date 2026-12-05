@@ -8,11 +8,10 @@ class PdfApp : Application() {
     override fun onCreate() {
         super.onCreate()
         PDFBoxResourceLoader.init(applicationContext)
-        // Limpia copias de trabajo antiguas (más de un día)
+        // Al arrancar no hay ninguna sesión abierta: borra copias de trabajo y de compartir anteriores
         runCatching {
-            File(cacheDir, "work").listFiles()?.forEach {
-                if (System.currentTimeMillis() - it.lastModified() > 24 * 3600 * 1000L) it.delete()
-            }
+            File(filesDir, "work").listFiles()?.forEach { it.delete() }
+            File(cacheDir, "share").listFiles()?.forEach { it.delete() }
         }
     }
 }

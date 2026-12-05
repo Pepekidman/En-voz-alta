@@ -31,7 +31,8 @@ import app.pdflibre.newWorkFile
 import kotlinx.coroutines.launch
 import java.io.File
 
-private data class Item(val uri: Uri, val name: String, val file: File? = null)
+private var itemCounter = 0L
+private data class Item(val uri: Uri, val name: String, val file: File? = null, val id: Long = itemCounter++)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -53,7 +54,7 @@ private fun ItemList(
     onRemove: (Int) -> Unit,
 ) {
     LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        itemsIndexed(items, key = { _, it -> it.uri.toString() + it.name }) { i, it ->
+        itemsIndexed(items, key = { _, it -> it.id }) { i, it ->
             Card(Modifier.fillMaxWidth()) {
                 Row(Modifier.padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("${i + 1}.", Modifier.width(32.dp), fontWeight = FontWeight.Bold)
