@@ -118,12 +118,14 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     var pendingOpen by mutableStateOf<Uri?>(null)
 
     fun openUri(uri: Uri) {
-        if (session != null && hasPendingChanges) pendingOpen = uri else doOpen(uri)
+        if (hasPendingChanges) pendingOpen = uri else doOpen(uri)
     }
 
     fun confirmPendingOpen() {
         val u = pendingOpen ?: return
         pendingOpen = null
+        pendingOfficeBytes = null
+        officeCloseAfterSave = false
         doOpen(u)
     }
 

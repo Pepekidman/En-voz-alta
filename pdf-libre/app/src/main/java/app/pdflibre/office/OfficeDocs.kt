@@ -9,7 +9,8 @@ data class ParaItem(
     val id: Long,
     val seg: Int,            // índice del párrafo original; -1 si es nuevo
     val anchor: Int,         // para nuevos: índice del párrafo original tras el cual se inserta
-    val text: String,
+    val text: String,        // texto editable
+    val fullText: String,    // texto completo (exportar)
     val runs: List<RunView>,
     val bold: Boolean,
     val italic: Boolean,
@@ -38,7 +39,7 @@ class XmlPart(val path: String, private val xml: String, val spec: ParaSpec) {
             val firstRun = s.runs.firstOrNull { it.text.isNotEmpty() } ?: s.runs.firstOrNull()
             val b = firstRun?.bold ?: false
             val it = firstRun?.italic ?: false
-            items += ParaItem(nextId++, i, i, s.text, s.runs, b, it, b, it, s.heading, s.bullet, s.align, s.images, s.inCell)
+            items += ParaItem(nextId++, i, i, s.editText, s.text, s.runs, b, it, b, it, s.heading, s.bullet, s.align, s.images, s.inCell)
         }
     }
 
@@ -50,7 +51,7 @@ class XmlPart(val path: String, private val xml: String, val spec: ParaSpec) {
         val p = items[i]
         if (p.text == text && p.bold == bold && p.italic == italic) return
         items[i] = p.copy(
-            text = text, bold = bold, italic = italic, edited = true,
+            text = text, fullText = text, bold = bold, italic = italic, edited = true,
             runs = listOf(RunView(text, bold, italic)),
         )
         dirty = true
@@ -69,7 +70,7 @@ class XmlPart(val path: String, private val xml: String, val spec: ParaSpec) {
         val prev = items[i]
         val anchor = if (prev.seg >= 0) prev.seg else prev.anchor
         val n = ParaItem(
-            nextId++, -1, anchor, text, listOf(RunView(text)), false, false, false, false,
+            nextId++, -1, anchor, text, text, listOf(RunView(text)), false, false, false, false,
             0, prev.bullet, null, emptyList(), prev.inCell, edited = true,
         )
         items.add(i + 1, n)
@@ -77,7 +78,7 @@ class XmlPart(val path: String, private val xml: String, val spec: ParaSpec) {
         return n.id
     }
 
-    fun plainText(): String = items.joinToString("\n") { it.text }
+    fun plainText(): String = items.joinToString("\n") { it.fullText }
 
     fun render(): String {
         if (!dirty) return xml

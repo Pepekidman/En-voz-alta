@@ -89,4 +89,31 @@ class OfficeTest {
         File(out, "out.pptx").writeBytes(p.save())
         File(out, "pptx.txt").writeText(p.plainText())
     }
+
+    @Test fun edgeCases() {
+        // Word: hipervínculo + salto de página se conservan al editar
+        val d = DocxDoc(OfficePackage.read(File(fix, "edge.docx")))
+        val link = d.part.items.first { it.fullText.contains("enlace") }
+        assertEquals("Ver  y más.", link.text)
+        d.part.edit(link.id, "Ver aquí y más.", false, false)
+        File(out, "edge_out.docx").writeBytes(d.save())
+        // PowerPoint: salto y campo al nivel del párrafo
+        val p = PptxDoc(OfficePackage.read(File(fix, "edge.pptx")))
+        val t = p.slides[0].items.first { it.text.startsWith("Segundo punto") }
+        println("PPTX edge text: " + t.text.replace("\n", "<br>"))
+        p.slides[0].edit(t.id, "Segundo punto\ntras salto", false, false)
+        File(out, "edge_out.pptx").writeBytes(p.save())
+        // Excel: fórmula compartida bloqueada, filas y celdas sin referencia
+        val x = XlsxDoc(OfficePackage.read(File(fix, "edge.xlsx")))
+        val s = x.sheets[0]
+        assertTrue(s.get(20, 5)!!.locked)
+        assertFalse(s.get(21, 5)!!.locked)
+        assertEquals("sinref", s.get(22, 1)?.display)
+        assertEquals("5", s.get(22, 2)?.display)
+        x.setCell(0, 20, 5, "borrado?")            // bloqueada: no cambia
+        assertEquals("=B2*2", s.get(20, 5)!!.raw)
+        x.setCell(0, 22, 3, "=SUMA(B2;B3)+SI(B2>1;1;0)") // la fila sin 'r' conserva sus celdas
+        x.setCell(0, 2, 1, "Tornillo")            // sin cambio real: no se marca
+        File(out, "edge_out.xlsx").writeBytes(x.save())
+    }
 }

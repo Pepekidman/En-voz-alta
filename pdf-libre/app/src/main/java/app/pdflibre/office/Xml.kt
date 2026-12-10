@@ -6,6 +6,8 @@ data class Span(val start: Int, val end: Int)
 
 /** Utilidades de texto XML. No se usa DOM: se edita el texto del XML para conservar todo lo demás intacto. */
 object Xml {
+    private val PATTERNS = java.util.concurrent.ConcurrentHashMap<String, Pattern>()
+
     fun escape(s: String): String {
         val sb = StringBuilder(s.length + 8)
         for (ch in s) {
@@ -46,8 +48,10 @@ object Xml {
      * Incluye los elementos vacíos (<tag/>). Devuelve el rango completo de cada uno.
      */
     fun topLevel(xml: String, tag: String, from: Int = 0, to: Int = xml.length): List<Span> {
-        val q = Pattern.quote(tag)
-        val m = Pattern.compile("<$q(?=[\\s/>])[^>]*>|</$q\\s*>").matcher(xml)
+        val m = PATTERNS.getOrPut(tag) {
+            val q = Pattern.quote(tag)
+            Pattern.compile("<$q(?=[\\s/>])[^>]*>|</$q\\s*>")
+        }.matcher(xml)
         m.region(from, to)
         val out = ArrayList<Span>()
         var depth = 0

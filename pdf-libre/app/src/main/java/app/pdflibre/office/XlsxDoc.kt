@@ -9,7 +9,8 @@ import java.math.MathContext
 import java.time.LocalDate
 import java.time.LocalDateTime
 
-data class Cell(val display: String, val raw: String)
+/** locked: fórmula compartida o de matriz; editarla dejaría huérfanas a las celdas dependientes. */
+data class Cell(val display: String, val raw: String, val locked: Boolean = false)
 
 class Sheet(val name: String, val path: String, val xml: String) {
     val cells = HashMap<Long, Cell>()
@@ -34,6 +35,7 @@ class XlsxDoc(private val pkg: OfficePackage) : OfficeDoc() {
     private var changed by mutableStateOf(false)
     override val dirty get() = changed
 
+    private var epoch: LocalDate = LocalDate.of(1899, 12, 30)
     private val sst: List<String>
     private val dateStyles: Set<Int>
     private val pctStyles: Set<Int>
@@ -41,6 +43,7 @@ class XlsxDoc(private val pkg: OfficePackage) : OfficeDoc() {
     init {
         val wb = pkg.text(wbPath) ?: error("Libro de Excel sin contenido")
         val rels = pkg.relationships(wbPath)
+        if (Regex("<(?:\\w+:)?workbookPr\\b[^>]*date1904=\"(1|true)\"").containsMatchIn(wb)) epoch = LocalDate.of(1904, 1, 1)
         sst = parseSharedStrings(pkg.text("xl/sharedStrings.xml"))
         val (dates, pcts) = parseStyles(pkg.text("xl/styles.xml"))
         dateStyles = dates; pctStyles = pcts
@@ -48,7 +51,8 @@ class XlsxDoc(private val pkg: OfficePackage) : OfficeDoc() {
             val name = Xml.attr(m.value, "name") ?: return@mapNotNull null
             val rid = Xml.attr(m.value, "r:id") ?: Regex("""\w+:id="([^"]+)"""").find(m.value)?.groupValues?.get(1)
             val path = rid?.let { rels[it] } ?: return@mapNotNull null
-            val x = pkg.text(path) ?: return@mapNotNull null // hojas de gráfico, etc.
+            val x = pkg.text(path) ?: return@mapNotNull null
+            if (!Regex("<(?:\\w+:)?sheetData\\b").containsMatchIn(x)) return@mapNotNull null // hojas de gráfico
             Sheet(name, path, x)
         }.toList()
         sheets.forEach { parseSheet(it) }
@@ -102,7 +106,7 @@ class XlsxDoc(private val pkg: OfficePackage) : OfficeDoc() {
         val d = v.trim().toDouble()
         val days = Math.floor(d).toLong()
         val frac = d - days
-        val date = LocalDate.of(1899, 12, 30).plusDays(days)
+        val date = epoch.plusDays(days)
         if (frac > 1e-9) {
             val secs = Math.round(frac * 86400.0)
             val dt = LocalDateTime.of(date, java.time.LocalTime.MIDNIGHT).plusSeconds(secs)
@@ -115,24 +119,34 @@ class XlsxDoc(private val pkg: OfficePackage) : OfficeDoc() {
         val pf = Xml.prefixFor(xml, MAIN) ?: ""
         val sd = Xml.topLevel(xml, "${pf}sheetData").firstOrNull() ?: return
         val rowSpans = Xml.topLevel(xml, "${pf}row", sd.start, sd.end)
+        val startTag = Regex("^<[^>]*>")
+        val fRe = Regex("<${pf}f(?=[\\s>])([^>]*?)(?<!/)>(.*?)</${pf}f>", RegexOption.DOT_MATCHES_ALL)
+        val vRe = Regex("<${pf}v(?=[\\s>])[^>]*?(?<!/)>(.*?)</${pf}v>", RegexOption.DOT_MATCHES_ALL)
+        val tRe = Regex("<${pf}t(?=[\\s>])[^>]*?(?<!/)>(.*?)</${pf}t>", RegexOption.DOT_MATCHES_ALL)
+        var lastRow = 0
         for (rs in rowSpans) {
             val rowXml = xml.substring(rs.start, rs.end)
-            val rowTag = Regex("^<[^>]*>").find(rowXml)?.value ?: continue
-            val rowNum = Xml.attr(rowTag, "r")?.toIntOrNull()
+            val rowTag = startTag.find(rowXml)?.value ?: continue
+            val rowNum = Xml.attr(rowTag, "r")?.toIntOrNull() ?: (lastRow + 1)
+            lastRow = rowNum
+            var lastCol = 0
             for (cs in Xml.topLevel(rowXml, "${pf}c")) {
                 val c = rowXml.substring(cs.start, cs.end)
-                val tag = Regex("^<[^>]*>").find(c)!!.value
-                val ref = Xml.attr(tag, "r") ?: continue
-                val (row, col) = parseRef(ref) ?: continue
-                if (rowNum != null && rowNum != row) continue
+                val tag = startTag.find(c)!!.value
+                val ref = Xml.attr(tag, "r")
+                val (row, col) = (if (ref != null) parseRef(ref) else null) ?: (rowNum to (lastCol + 1))
+                lastCol = col
+                if (row != rowNum) continue
                 val t = Xml.attr(tag, "t") ?: "n"
                 val style = Xml.attr(tag, "s")?.toIntOrNull() ?: 0
-                val f = Regex("<${pf}f(?=[\\s>])[^>]*?(?<!/)>(.*?)</${pf}f>", RegexOption.DOT_MATCHES_ALL).find(c)?.groupValues?.get(1)?.let { Xml.unescape(it) }
-                val v = Regex("<${pf}v(?=[\\s>])[^>]*?(?<!/)>(.*?)</${pf}v>", RegexOption.DOT_MATCHES_ALL).find(c)?.groupValues?.get(1)?.let { Xml.unescape(it) }
+                val fm = fRe.find(c)
+                val f = fm?.groupValues?.get(2)?.let { Xml.unescape(it) }
+                val fAttrs = fm?.groupValues?.get(1) ?: ""
+                val locked = fm != null && (Regex("t=\"array\"").containsMatchIn(fAttrs) || (Regex("t=\"shared\"").containsMatchIn(fAttrs) && !f.isNullOrEmpty()))
+                val v = vRe.find(c)?.groupValues?.get(1)?.let { Xml.unescape(it) }
                 val display = when (t) {
                     "s" -> v?.toIntOrNull()?.let { sst.getOrNull(it) } ?: ""
-                    "inlineStr" -> Regex("<${pf}t(?=[\\s>])[^>]*?(?<!/)>(.*?)</${pf}t>", RegexOption.DOT_MATCHES_ALL).findAll(c)
-                        .joinToString("") { Xml.unescape(it.groupValues[1]) }
+                    "inlineStr" -> tRe.findAll(c).joinToString("") { Xml.unescape(it.groupValues[1]) }
                     "b" -> if (v == "1") "VERDADERO" else "FALSO"
                     "str", "e" -> v ?: ""
                     else -> when {
@@ -148,7 +162,7 @@ class XlsxDoc(private val pkg: OfficePackage) : OfficeDoc() {
                     else -> display
                 }
                 if (display.isEmpty() && raw.isEmpty()) continue
-                sh.cells[Sheet.key(row, col)] = Cell(display.ifEmpty { raw }, raw)
+                sh.cells[Sheet.key(row, col)] = Cell(display.ifEmpty { raw }, raw, locked)
                 if (row > sh.maxRow) sh.maxRow = row
                 if (col > sh.maxCol) sh.maxCol = col
             }
@@ -160,6 +174,8 @@ class XlsxDoc(private val pkg: OfficePackage) : OfficeDoc() {
     fun setCell(sheet: Int, row: Int, col: Int, input: String) {
         val sh = sheets[sheet]
         val k = Sheet.key(row, col)
+        val cur = sh.cells[k]
+        if (cur != null && (cur.locked || cur.raw == input)) return
         if (input.isEmpty()) sh.cells.remove(k) else sh.cells[k] = Cell(if (input.startsWith("'")) input.substring(1) else input, input)
         if (input.isNotEmpty()) {
             if (row > sh.maxRow) sh.maxRow = row
@@ -219,7 +235,7 @@ class XlsxDoc(private val pkg: OfficePackage) : OfficeDoc() {
         return when {
             value.isEmpty() -> if (styleAttr != null) "<${pf}c r=\"$ref\"$s/>" else null
             value.startsWith("=") && value.length > 1 ->
-                "<${pf}c r=\"$ref\"$s><${pf}f>${Xml.escape(value.substring(1))}</${pf}f></${pf}c>"
+                "<${pf}c r=\"$ref\"$s><${pf}f>${Xml.escape(normalizeFormula(value.substring(1)))}</${pf}f></${pf}c>"
             value.startsWith("'") ->
                 "<${pf}c r=\"$ref\"$s t=\"inlineStr\"><${pf}is><${pf}t xml:space=\"preserve\">${Xml.escape(value.substring(1))}</${pf}t></${pf}is></${pf}c>"
             else -> {
@@ -228,6 +244,28 @@ class XlsxDoc(private val pkg: OfficePackage) : OfficeDoc() {
                 else "<${pf}c r=\"$ref\"$s t=\"inlineStr\"><${pf}is><${pf}t xml:space=\"preserve\">${Xml.escape(value)}</${pf}t></${pf}is></${pf}c>"
             }
         }
+    }
+
+    /** Excel guarda las fórmulas en inglés y con coma: se traducen los nombres de función habituales en español. */
+    private fun normalizeFormula(f: String): String {
+        val sb = StringBuilder()
+        var i = 0
+        while (i < f.length) {
+            val ch = f[i]
+            if (ch == '"') { // literal de texto: se copia tal cual
+                var j = i + 1
+                while (j < f.length && !(f[j] == '"' && (j + 1 >= f.length || f[j + 1] != '"'))) j += if (f[j] == '"') 2 else 1
+                sb.append(f, i, minOf(j + 1, f.length)); i = j + 1
+            } else if (ch == ';') { sb.append(','); i++ }
+            else if (ch.isLetter()) {
+                var j = i
+                while (j < f.length && (f[j].isLetterOrDigit() || f[j] == '.' || f[j] == '_')) j++
+                val word = f.substring(i, j)
+                if (j < f.length && f[j] == '(') sb.append(FN_ES[word.uppercase()] ?: word) else sb.append(word)
+                i = j
+            } else { sb.append(ch); i++ }
+        }
+        return sb.toString()
     }
 
     private fun parseNumber(s: String): String? {
@@ -253,10 +291,11 @@ class XlsxDoc(private val pkg: OfficePackage) : OfficeDoc() {
 
         // filas existentes: número -> xml
         val rows = java.util.TreeMap<Int, String>()
-        var loose = 0
+        var lastRow = 0
         for (rs in Xml.topLevel(inner, "${pf}row")) {
             val rx = inner.substring(rs.start, rs.end)
-            val n = Xml.attr(Regex("^<[^>]*>").find(rx)!!.value, "r")?.toIntOrNull() ?: (++loose + 1_000_000)
+            val n = Xml.attr(Regex("^<[^>]*>").find(rx)!!.value, "r")?.toIntOrNull() ?: (lastRow + 1)
+            lastRow = n
             rows[n] = rx
         }
         val byRow = sh.edits.entries.groupBy { Sheet.row(it.key) }
@@ -278,11 +317,13 @@ class XlsxDoc(private val pkg: OfficePackage) : OfficeDoc() {
                 val innerStart = tag.length
                 val innerEnd = rowXml.lastIndexOf("</${pf}row>")
                 val inner = rowXml.substring(innerStart, innerEnd)
+                var lastCol = 0
                 for (cs in Xml.topLevel(inner, "${pf}c")) {
                     val cx = inner.substring(cs.start, cs.end)
                     val ct = Regex("^<[^>]*>").find(cx)!!.value
-                    val ref = Xml.attr(ct, "r") ?: continue
-                    val (_, col) = parseRef(ref) ?: continue
+                    val ref = Xml.attr(ct, "r")
+                    val col = (if (ref != null) parseRef(ref)?.second else null) ?: (lastCol + 1)
+                    lastCol = col
                     cells[col] = cx
                     styles[col] = Xml.attr(ct, "s")
                 }
@@ -298,6 +339,15 @@ class XlsxDoc(private val pkg: OfficePackage) : OfficeDoc() {
 
     companion object {
         const val MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+
+        private val FN_ES = mapOf(
+            "SUMA" to "SUM", "PROMEDIO" to "AVERAGE", "SI" to "IF", "CONTAR" to "COUNT", "CONTARA" to "COUNTA",
+            "REDONDEAR" to "ROUND", "Y" to "AND", "O" to "OR", "NO" to "NOT", "BUSCARV" to "VLOOKUP", "BUSCARH" to "HLOOKUP",
+            "CONCATENAR" to "CONCATENATE", "HOY" to "TODAY", "AHORA" to "NOW", "CONTAR.SI" to "COUNTIF", "SUMAR.SI" to "SUMIF",
+            "SI.ERROR" to "IFERROR", "LARGO" to "LEN", "ENTERO" to "INT", "MAYUSC" to "UPPER", "MINUSC" to "LOWER",
+            "IZQUIERDA" to "LEFT", "DERECHA" to "RIGHT", "EXTRAE" to "MID", "ABS" to "ABS", "MAX" to "MAX", "MIN" to "MIN",
+            "RAIZ" to "SQRT", "POTENCIA" to "POWER", "AÑO" to "YEAR", "MES" to "MONTH", "DIA" to "DAY", "TEXTO" to "TEXT",
+        )
 
         fun parseRef(ref: String): Pair<Int, Int>? {
             val m = Regex("^([A-Za-z]+)(\\d+)$").find(ref) ?: return null

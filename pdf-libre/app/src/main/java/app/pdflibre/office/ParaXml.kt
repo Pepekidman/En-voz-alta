@@ -30,7 +30,8 @@ data class RunView(
 data class ParaSeg(
     val start: Int,
     val end: Int,
-    val text: String,
+    val text: String,            // texto completo (para exportar)
+    val editText: String,        // texto editable: sin enlaces, campos, cuadros de texto ni saltos de página
     val runs: List<RunView>,
     val heading: Int,
     val bullet: Boolean,
@@ -48,6 +49,25 @@ object ParaXml {
         "<${s.t}(?=[\\s>])[^>]*?(?<!/)>(.*?)</${s.t}>|<${s.tab}\\s*/>|<${s.br}(?=[\\s/>])[^>]*>",
         RegexOption.DOT_MATCHES_ALL,
     )
+
+    /** Runs que no se deben tocar al editar el párrafo: enlaces, campos, cuadros de texto, saltos de página, imágenes. */
+    fun protectedRuns(seg: String, s: ParaSpec, runs: List<Span>): BooleanArray {
+        val prot = BooleanArray(runs.size)
+        if (!s.docx) return prot
+        val links = Xml.topLevel(seg, "w:hyperlink") + Xml.topLevel(seg, "w:fldSimple") + Xml.topLevel(seg, "w:smartTag") + Xml.topLevel(seg, "w:sdt")
+        var depth = 0
+        runs.forEachIndexed { i, r ->
+            val x = seg.substring(r.start, r.end)
+            val begins = Regex("<w:fldChar[^>]*w:fldCharType=\"begin\"").findAll(x).count()
+            val ends = Regex("<w:fldChar[^>]*w:fldCharType=\"end\"").findAll(x).count()
+            depth += begins
+            prot[i] = depth > 0 || begins > 0 || ends > 0 || PROT.containsMatchIn(x) ||
+                Regex("<w:br[^>]*w:type=\"(page|column)\"").containsMatchIn(x) ||
+                links.any { r.start >= it.start && r.end <= it.end }
+            depth = maxOf(0, depth - ends)
+        }
+        return prot
+    }
 
     fun textOf(seg: String, s: ParaSpec): String {
         val sb = StringBuilder()
@@ -114,9 +134,14 @@ object ParaXml {
             val images = Regex("""r:(?:embed|id)="([^"]+)"""").findAll(seg).map { it.groupValues[1] }.toList()
                 .filter { seg.contains("<w:drawing") || seg.contains("<w:pict") || seg.contains("<a:blip") }
             val inCell = cells.any { sp.start >= it.start && sp.end <= it.end }
+            val runSpans = Xml.topLevel(seg, s.r)
+            val prot = protectedRuns(seg, s, runSpans)
+            val editText = if (s.docx) runSpans.filterIndexed { i, _ -> !prot[i] }.joinToString("") { textOf(seg.substring(it.start, it.end), s) } else textOf(seg, s)
+            val after = xml.substring(sp.end, minOf(xml.length, sp.end + 80)).trimStart()
+            val atEnd = after.startsWith("<w:sectPr") || after.startsWith("</w:body")
             ParaSeg(
-                sp.start, sp.end, textOf(seg, s), runs, heading, bullet, align, images, inCell,
-                keep = inCell || !s.docx || seg.contains("<w:sectPr"),
+                sp.start, sp.end, textOf(seg, s), editText, runs, heading, bullet, align, images, inCell,
+                keep = inCell || !s.docx || atEnd || Regex("<w:(sectPr|fldChar|instrText|bookmarkStart|bookmarkEnd|commentRangeStart|commentRangeEnd|fldSimple)").containsMatchIn(seg),
             )
         }
     }
@@ -187,10 +212,16 @@ object ParaXml {
         if (src.endsWith("/>") && !src.contains("</${s.p}>")) {
             src = src.removeSuffix("/>").trimEnd() + "></${s.p}>"
         }
+        if (!s.docx) {
+            // saltos y campos al nivel del párrafo: el texto nuevo ya incluye sus propios saltos
+            src = src.replace(Regex("<${s.pf}fld(?=[\\s>])[^>]*?(?<!/)>.*?</${s.pf}fld>", RegexOption.DOT_MATCHES_ALL), "")
+                .replace(Regex("<${s.pf}br(?=[\\s/>])[^>]*?/>"), "")
+                .replace(Regex("<${s.pf}br(?=[\\s>])[^>]*?(?<!/)>.*?</${s.pf}br>", RegexOption.DOT_MATCHES_ALL), "")
+        }
         val runs = Xml.topLevel(src, s.r)
-        val textRuns = runs.filter {
-            val r = src.substring(it.start, it.end)
-            (!s.docx || !PROT.containsMatchIn(r)) && textRegex(s).containsMatchIn(r)
+        val prot = protectedRuns(src, s, runs)
+        val textRuns = runs.filterIndexed { i, sp ->
+            !prot[i] && textRegex(s).containsMatchIn(src.substring(sp.start, sp.end))
         }
         val first = textRuns.firstOrNull()
         val oldRPr = first?.let {

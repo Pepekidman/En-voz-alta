@@ -31,3 +31,10 @@ El workflow `.github/workflows/pdf-libre-apk.yml` compila y publica el APK como 
 
 ## Tecnología
 Visualización con `android.graphics.pdf.PdfRenderer`; edición con [PDFBox-Android](https://github.com/TomRoush/PdfBox-Android) (Apache 2.0).
+
+
+## Office (Word, Excel, PowerPoint)
+
+Abre y edita `.docx`, `.xlsx` y `.pptx` (edición a nivel de texto/celdas; lo que no se toca —imágenes, tablas, estilos, fórmulas— se conserva).
+Word/PowerPoint: editar, añadir y borrar párrafos. Excel: editar celdas (texto, números, fórmulas), añadir filas/columnas.
+Límites: sin formatos antiguos (.doc/.xls/.ppt), ODF ni CSV; PowerPoint solo muestra texto; celdas con fórmulas compartidas/matriciales son de solo lectura.

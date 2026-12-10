@@ -271,7 +271,7 @@ private fun XlsxView(doc: XlsxDoc) {
     val hScroll = rememberScrollState()
     val rev = sheet.rev // suscribe la vista a los cambios
     val rows = maxOf(sheet.maxRow + 10, 40) + extraRows
-    val cols = maxOf(sheet.maxCol + 3, 8) + extraCols
+    val cols = minOf(maxOf(sheet.maxCol + 3, 8) + extraCols, 120)
     val cellW = 112.dp
     val line = Color(0xFFB0B0B0)
 
@@ -332,11 +332,15 @@ private fun XlsxView(doc: XlsxDoc) {
             title = { Text("Celda ${XlsxDoc.colName(e.col)}${e.row}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(v, { v = it }, Modifier.fillMaxWidth(), minLines = 1, maxLines = 5)
-                    Text("Empieza con = para una fórmula. Se recalcula al abrir en Excel.", style = MaterialTheme.typography.labelSmall)
+                    if (cell?.locked == true) {
+                        Text("Esta celda pertenece a una fórmula compartida o de matriz y no se puede editar aquí: $v")
+                    } else {
+                        OutlinedTextField(v, { v = it }, Modifier.fillMaxWidth(), minLines = 1, maxLines = 5)
+                        Text("Empieza con = para una fórmula (SUMA, SI, PROMEDIO… y «;» o «,»). Se recalcula al abrir en Excel.", style = MaterialTheme.typography.labelSmall)
+                    }
                 }
             },
-            confirmButton = { TextButton(onClick = { doc.setCell(e.sheet, e.row, e.col, v); edit = null }) { Text("Aceptar") } },
+            confirmButton = { TextButton(onClick = { if (cell?.locked != true) doc.setCell(e.sheet, e.row, e.col, v); edit = null }) { Text("Aceptar") } },
             dismissButton = {
                 Row {
                     TextButton(onClick = { edit = null }) { Text("Cancelar") }
