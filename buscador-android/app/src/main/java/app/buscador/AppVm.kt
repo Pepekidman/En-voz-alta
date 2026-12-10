@@ -28,7 +28,9 @@ class AppVm(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val cached = withContext(Dispatchers.IO) { Scanner.loadCache(getApplication()) }
             if (cached.isNotEmpty()) publish(cached)
-            rescan()
+            // Con índice reciente no se vuelve a recorrer todo: la búsqueda es instantánea.
+            val fresh = System.currentTimeMillis() - prefs.getLong("scanned", 0) < 15 * 60_000L
+            if (cached.isEmpty() || !fresh) rescan()
         }
     }
 
@@ -47,6 +49,7 @@ class AppVm(app: Application) : AndroidViewModel(app) {
             publish(list)
             scanning.value = false
             withContext(Dispatchers.IO) { Scanner.saveCache(ctx, list) }
+            prefs.edit().putLong("scanned", System.currentTimeMillis()).apply()
         }
     }
 
