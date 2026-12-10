@@ -60,4 +60,5 @@ sealed class Screen {
     data object Merge : Screen()
     data object Images : Screen()
     data object TextDoc : Screen()
+    data object Office : Screen()
 }

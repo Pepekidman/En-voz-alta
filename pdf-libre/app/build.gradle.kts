@@ -36,6 +36,8 @@ android {
             all { t ->
                 System.getenv("ROBOLECTRIC_REPO")?.let { t.systemProperty("robolectric.dependency.repo.url", it) }
                 System.getenv("PDF_OUT")?.let { t.environment("PDF_OUT", it) }
+                System.getenv("OFFICE_FIX")?.let { t.environment("OFFICE_FIX", it) }
+                System.getenv("OFFICE_OUT")?.let { t.environment("OFFICE_OUT", it) }
             }
         }
     }

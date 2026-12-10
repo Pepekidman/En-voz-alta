@@ -74,6 +74,7 @@ private fun Root(vm: AppViewModel) {
             Screen.Merge -> MergeScreen(vm)
             Screen.Images -> ImagesScreen(vm)
             Screen.TextDoc -> TextDocScreen(vm)
+            Screen.Office -> OfficeScreen(vm)
         }
 
         SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 72.dp))

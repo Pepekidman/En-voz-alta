@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import app.pdflibre.office.*
 import java.io.File
 
 class Session(
@@ -32,6 +33,10 @@ class Session(
     val pageCount get() = sizes.size
     fun copy(name: String = this.name, sourceUri: Uri? = this.sourceUri) =
         Session(work, name, sourceUri, renderer, sizes)
+}
+
+class OfficeSession(val doc: OfficeDoc, val name: String, val sourceUri: Uri?, val isNew: Boolean = false) {
+    val dirty get() = isNew || doc.dirty
 }
 
 class PasswordRequest(val file: File, val name: String, val uri: Uri?, val wrong: Boolean = false)
@@ -65,7 +70,13 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     private var nextId = 1L
     private var closeAfterSave = false
 
-    val hasPendingChanges get() = unsaved || annots.isNotEmpty()
+    val hasPendingChanges get() = (session != null && (unsaved || annots.isNotEmpty())) || (office?.dirty == true)
+
+    // ---- Office
+    var office by mutableStateOf<OfficeSession?>(null)
+    var officeSaveAsRequest by mutableStateOf<String?>(null)
+    private var pendingOfficeBytes: ByteArray? = null
+    private var officeCloseAfterSave = false
 
     // ------------------------------------------------------------ utilidades
 
@@ -131,8 +142,164 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         }.isSuccess || runCatching {
             app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }.isSuccess
-        tryOpen(f, name, uri, unsavedFlag = false)
-        if (session?.sourceUri == uri || persisted) recents = recentsStore.add(uri, name)
+        val head = ByteArray(8)
+        val n = withContext(Dispatchers.IO) { f.inputStream().use { it.read(head) } }
+        when {
+            n >= 2 && head[0] == 'P'.code.toByte() && head[1] == 'K'.code.toByte() -> {
+                if (openOffice(f, name, uri) && persisted) recents = recentsStore.add(uri, name)
+            }
+            n >= 4 && head[0] == 0xD0.toByte() && head[1] == 0xCF.toByte() && head[2] == 0x11.toByte() && head[3] == 0xE0.toByte() -> {
+                f.delete()
+                message = "Formato antiguo (.doc/.xls/.ppt): guárdalo como .docx/.xlsx/.pptx para abrirlo"
+            }
+            else -> {
+                tryOpen(f, name, uri, unsavedFlag = false)
+                if (session?.sourceUri == uri || persisted) recents = recentsStore.add(uri, name)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ Office
+
+    private suspend fun openOffice(f: File, name: String, uri: Uri?): Boolean {
+        try {
+            val doc = withContext(Dispatchers.Default) { OfficePackage.open(OfficePackage.read(f)) }
+            showOffice(OfficeSession(doc, name, uri))
+            return true
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            message = "No se pudo abrir el archivo: ${e.message ?: "formato no compatible"}"
+            return false
+        } finally {
+            f.delete()
+        }
+    }
+
+    private fun showOffice(o: OfficeSession) {
+        val oldPdf = session
+        if (oldPdf != null) {
+            session = null
+            annots.clear()
+            unsaved = false
+            viewModelScope.launch(NonCancellable) { oldPdf.renderer.close(); oldPdf.work.delete() }
+        }
+        office = o
+        screen = Screen.Office
+    }
+
+    fun newOffice(kind: OfficeKind) {
+        val doc = when (kind) {
+            OfficeKind.DOCX -> DocxDoc.empty()
+            OfficeKind.XLSX -> XlsxDoc.empty()
+            else -> return
+        }
+        showOffice(OfficeSession(doc, if (kind == OfficeKind.DOCX) "Nuevo documento.docx" else "Nueva hoja.xlsx", null, isNew = true))
+    }
+
+    fun closeOffice() {
+        office = null
+        pendingOfficeBytes = null
+        screen = Screen.Home
+    }
+
+    private suspend fun writeBytes(uri: Uri, bytes: ByteArray) {
+        val tmp = app.newWorkFile(".tmp")
+        try {
+            withContext(Dispatchers.IO) { tmp.writeBytes(bytes) }
+            app.copyFileToUri(tmp, uri)
+        } finally { tmp.delete() }
+    }
+
+    private suspend fun afterOfficeSaved(o: OfficeSession, bytes: ByteArray, uri: Uri, name: String) {
+        pendingOfficeBytes = null
+        if (officeCloseAfterSave) {
+            officeCloseAfterSave = false
+            closeOffice()
+            return
+        }
+        // Se recarga desde lo guardado para que la edición continúe sobre el estado real
+        val doc = withContext(Dispatchers.Default) { OfficePackage.open(OfficePackage.readBytes(bytes)) }
+        office = OfficeSession(doc, name, uri)
+        message = "Guardado"
+    }
+
+    fun saveOffice(andClose: Boolean = false) = launchBusy("Guardando…") {
+        val o = office ?: return@launchBusy
+        officeCloseAfterSave = andClose
+        val bytes = withContext(Dispatchers.Default) { o.doc.save() }
+        val uri = o.sourceUri
+        if (uri == null) {
+            pendingOfficeBytes = bytes
+            officeSaveAsRequest = o.name
+            return@launchBusy
+        }
+        try {
+            writeBytes(uri, bytes)
+        } catch (e: Exception) {
+            pendingOfficeBytes = bytes
+            officeSaveAsRequest = o.name
+            message = "No se puede escribir en el archivo original; elige dónde guardar"
+            return@launchBusy
+        }
+        afterOfficeSaved(o, bytes, uri, o.name)
+    }
+
+    fun requestOfficeSaveAs() = launchBusy("Preparando…") {
+        val o = office ?: return@launchBusy
+        officeCloseAfterSave = false
+        pendingOfficeBytes = withContext(Dispatchers.Default) { o.doc.save() }
+        officeSaveAsRequest = o.name
+    }
+
+    fun officeSaveAs(uri: Uri) = launchBusy("Guardando…") {
+        val o = office ?: return@launchBusy
+        val bytes = pendingOfficeBytes ?: withContext(Dispatchers.Default) { o.doc.save() }
+        writeBytes(uri, bytes)
+        runCatching {
+            app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }
+        val name = app.displayName(uri)
+        recents = recentsStore.add(uri, name)
+        afterOfficeSaved(o, bytes, uri, name)
+    }
+
+    fun cancelOfficeSaveAs() {
+        pendingOfficeBytes = null
+        officeCloseAfterSave = false
+    }
+
+    fun shareOffice() = launchBusy("Preparando…") {
+        val o = office ?: return@launchBusy
+        val bytes = withContext(Dispatchers.Default) { o.doc.save() }
+        val dir = File(app.cacheDir, "share").apply { mkdirs() }
+        val out = File(dir, o.name.replace(Regex("[\\\\/:*?\"<>|]"), "_"))
+        withContext(Dispatchers.IO) { out.writeBytes(bytes) }
+        val uri = FileProvider.getUriForFile(app, "${app.packageName}.files", out)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = o.doc.kind.mime
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        app.startActivity(Intent.createChooser(send, "Compartir").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    /** PDF con el texto del documento (Word o PowerPoint), para guardarlo con [exportFile]. */
+    suspend fun officePdfFile(): File? {
+        val o = office ?: return null
+        val text = when (val d = o.doc) {
+            is DocxDoc -> d.plainText()
+            is PptxDoc -> d.plainText()
+            else -> return null
+        }
+        busy = "Creando PDF…"
+        return try {
+            val out = app.newWorkFile()
+            PdfEngine.textToPdf("", text, 12f, out)
+            out
+        } catch (e: Exception) {
+            message = "No se pudo crear el PDF: ${e.message}"
+            null
+        } finally { busy = null }
     }
 
     private suspend fun tryOpen(f: File, name: String, uri: Uri?, unsavedFlag: Boolean) {
@@ -159,6 +326,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun show(s: Session, unsavedFlag: Boolean) {
+        office = null
         val old = session
         session = s
         annots.clear()

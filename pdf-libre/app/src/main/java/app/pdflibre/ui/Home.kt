@@ -21,6 +21,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.pdflibre.AppViewModel
 import app.pdflibre.Screen
+import app.pdflibre.office.OfficeKind
 import java.text.DateFormat
 import java.util.Date
 
@@ -31,6 +32,11 @@ fun HomeScreen(vm: AppViewModel) {
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.openUri(uri)
     }
+    val openTypes = arrayOf(
+        "application/pdf",
+        OfficeKind.DOCX.mime, OfficeKind.XLSX.mime, OfficeKind.PPTX.mime,
+        "application/octet-stream",
+    )
 
     Scaffold(topBar = { TopAppBar(title = { Text("PDF Libre", fontWeight = FontWeight.Bold) }) }) { pad ->
         LazyColumn(
@@ -40,9 +46,9 @@ fun HomeScreen(vm: AppViewModel) {
         ) {
             item {
                 Button(
-                    onClick = { open.launch(arrayOf("application/pdf")) },
+                    onClick = { open.launch(openTypes) },
                     modifier = Modifier.fillMaxWidth().height(64.dp),
-                ) { Text("Abrir PDF", style = MaterialTheme.typography.titleMedium) }
+                ) { Text("Abrir archivo (PDF, Word, Excel, PowerPoint)", style = MaterialTheme.typography.titleMedium) }
             }
             item { Text("Crear", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary) }
             item {
@@ -55,6 +61,12 @@ fun HomeScreen(vm: AppViewModel) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     ToolCard("Página en blanco", Modifier.weight(1f)) { vm.newBlank() }
                     ToolCard("Unir PDFs", Modifier.weight(1f)) { vm.screen = Screen.Merge }
+                }
+            }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ToolCard("Nuevo documento Word", Modifier.weight(1f)) { vm.newOffice(OfficeKind.DOCX) }
+                    ToolCard("Nueva hoja de Excel", Modifier.weight(1f)) { vm.newOffice(OfficeKind.XLSX) }
                 }
             }
             item {
