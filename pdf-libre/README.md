@@ -1,4 +1,4 @@
-# PDF Libre
+# Folio
 
 App Android nativa (Kotlin + Jetpack Compose) para **ver, anotar, firmar y crear PDFs**.
 Sin publicidad, sin rastreadores y **sin permiso de internet**.
@@ -9,7 +9,7 @@ Sin publicidad, sin rastreadores y **sin permiso de internet**.
 - **Páginas**: girar, mover, duplicar, eliminar, añadir en blanco, extraer a un PDF nuevo.
 - **Crear**: desde imágenes o cámara, documento de texto, página en blanco, unir PDFs.
 - **Guardar**: sobre el archivo original, «Guardar como…» o compartir.
-- Se registra como lector de PDF: al abrir un PDF desde cualquier app elige «PDF Libre» → «Siempre».
+- Se registra como lector de PDF: al abrir un PDF desde cualquier app elige «Folio» → «Siempre».
   (Ajustes → Apps → Apps predeterminadas → Abrir enlaces / Aplicación de PDF.)
 
 Las anotaciones se estampan en el contenido de la página al guardar (quedan visibles en cualquier lector).

@@ -1,27 +1,33 @@
 package app.pdflibre.ui
 
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 
-private val Light = lightColorScheme(primary = Color(0xFFC62828), secondary = Color(0xFF455A64))
-private val Dark = darkColorScheme(primary = Color(0xFFEF9A9A), secondary = Color(0xFFB0BEC5))
+val Indigo = Color(0xFF4338CA)
+val Violet = Color(0xFF7C3AED)
+val Teal = Color(0xFF14B8A6)
+val Amber = Color(0xFFF59E0B)
+
+private val Light = lightColorScheme(
+    primary = Indigo, onPrimary = Color.White,
+    primaryContainer = Color(0xFFE0E7FF), onPrimaryContainer = Color(0xFF1E1B4B),
+    secondary = Teal, tertiary = Amber,
+    background = Color(0xFFF8F9FD), surface = Color(0xFFF8F9FD),
+    surfaceVariant = Color(0xFFEEF0FA), surfaceContainer = Color(0xFFEEF0FA),
+)
+private val Dark = darkColorScheme(
+    primary = Color(0xFFA5B4FC), onPrimary = Color(0xFF1E1B4B),
+    primaryContainer = Color(0xFF312E81), onPrimaryContainer = Color(0xFFE0E7FF),
+    secondary = Color(0xFF5EEAD4), tertiary = Color(0xFFFCD34D),
+    background = Color(0xFF111827), surface = Color(0xFF111827),
+    surfaceVariant = Color(0xFF1F2937), surfaceContainer = Color(0xFF1F2937),
+)
 
 @Composable
 fun PdfTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
-    val ctx = LocalContext.current
-    val scheme = when {
-        Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
-        dark -> Dark
-        else -> Light
-    }
-    MaterialTheme(colorScheme = scheme, content = content)
+    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) Dark else Light, content = content)
 }

@@ -1,18 +1,15 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- sombra -->
+    <path android:fillColor="#33000000" android:pathData="M35,29 L63,29 L79,45 L79,89 L35,89 Z" />
     <!-- hoja -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M32,24 L62,24 L78,40 L78,84 L32,84 Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M32,24 L62,24 L78,40 L78,84 L32,84 Z" />
     <!-- doblez -->
-    <path
-        android:fillColor="#FFCDD2"
-        android:pathData="M62,24 L62,40 L78,40 Z" />
-    <!-- líneas de texto -->
-    <path
-        android:fillColor="#C62828"
-        android:pathData="M39,50 L71,50 L71,54 L39,54 Z M39,60 L71,60 L71,64 L39,64 Z M39,70 L58,70 L58,74 L39,74 Z" />
+    <path android:fillColor="#C7D2FE" android:pathData="M62,24 L62,40 L78,40 Z" />
+    <!-- líneas -->
+    <path android:fillColor="#CBD5E1" android:pathData="M40,50 L70,50 L70,54 L40,54 Z M40,60 L70,60 L70,64 L40,64 Z" />
+    <!-- acento -->
+    <path android:fillColor="#14B8A6" android:pathData="M40,70 L58,70 L58,75 L40,75 Z" />
+    <path android:fillColor="#F59E0B" android:pathData="M40,38 L52,38 L52,42 L40,42 Z" />
 </vector>
