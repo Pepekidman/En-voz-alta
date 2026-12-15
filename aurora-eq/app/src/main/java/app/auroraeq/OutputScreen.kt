@@ -1,5 +1,6 @@
 package app.auroraeq
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -54,8 +55,12 @@ fun OutputScreen() {
                     Icon(iconFor(key), null, tint = if (key == out.key) C.Green else C.Muted)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(name, color = C.Text, fontSize = 14.sp, maxLines = 1)
+                        Text(name, color = C.Text, fontSize = 14.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                         Text(if (key == out.key) "En uso" else "No conectado", color = if (key == out.key) C.Green else C.Muted, fontSize = 11.sp)
+                        if (key.startsWith("bt:") && key != out.key) Text(
+                            "Olvidar", color = C.Muted, fontSize = 11.sp,
+                            modifier = Modifier.clickable { Store.update { st -> st.copy(knownDevices = st.knownDevices - key, deviceMap = st.deviceMap - key) } }
+                        )
                     }
                     ProfilePicker(s, s.deviceMap[key], "Por defecto") { v ->
                         Store.update { st -> st.copy(deviceMap = if (v == null) st.deviceMap - key else st.deviceMap + (key to v)) }

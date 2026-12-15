@@ -38,7 +38,7 @@ class MainActivity : ComponentActivity() {
 private enum class Tab(val label: String) { EQ("Ecualizador"), APPS("Apps"), OUT("Salida"), SET("Ajustes") }
 
 @Composable
-private fun Root() {
+internal fun Root() {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     LaunchedEffect(Unit) {
@@ -53,6 +53,7 @@ private fun Root() {
 
     Scaffold(
         containerColor = Color.Transparent,
+        contentColor = C.Text,
         topBar = {
             Row(
                 Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 20.dp, vertical = 10.dp),

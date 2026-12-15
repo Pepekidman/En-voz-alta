@@ -13,6 +13,6 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
       - uses: android-actions/setup-android@v3
-      - run: cd aurora-eq && ./gradlew assembleRelease
+      - run: cd aurora-eq && ./gradlew testDebugUnitTest assembleRelease
       - uses: actions/upload-artifact@v4
         with: { name: AuroraEQ-apk, path: aurora-eq/app/build/outputs/apk/release/app-release.apk }

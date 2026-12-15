@@ -56,10 +56,11 @@ fun ProfilePicker(
     }
     Box {
         FilledTonalButton(
-            onClick = { open = true }, contentPadding = PaddingValues(start = 14.dp, end = 6.dp),
+            onClick = { open = true }, contentPadding = PaddingValues(start = 12.dp, end = 4.dp),
+            modifier = Modifier.widthIn(max = 150.dp),
             colors = ButtonDefaults.filledTonalButtonColors(containerColor = C.Surface2, contentColor = C.Text)
         ) {
-            Text(label, fontSize = 13.sp, maxLines = 1)
+            Text(label, fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             Icon(Icons.Filled.ArrowDropDown, null)
         }
         DropdownMenu(open, { open = false }) {
@@ -67,7 +68,10 @@ fun ProfilePicker(
             DropdownMenuItem(text = { Text("Sin ecualizar") }, onClick = { onSelect(BYPASS); open = false })
             HorizontalDivider()
             state.profiles.forEach { p ->
-                DropdownMenuItem(text = { Text(p.name) }, onClick = { onSelect(p.id); open = false })
+                DropdownMenuItem(
+                    text = { Text(p.name) }, onClick = { onSelect(p.id); open = false },
+                    trailingIcon = { if (p.id == selected) Text("✓", color = C.Cyan) }
+                )
             }
         }
     }

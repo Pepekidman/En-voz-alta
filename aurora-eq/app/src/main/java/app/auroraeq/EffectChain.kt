@@ -8,125 +8,193 @@ import android.media.audiofx.LoudnessEnhancer
 import android.media.audiofx.Virtualizer
 import android.os.Build
 import android.util.Log
+import kotlin.math.abs
+import kotlin.math.log10
+import kotlin.math.max
 import kotlin.math.sqrt
+
+/** Parámetros globales que afectan al cálculo final (no pertenecen al perfil). */
+data class ApplyOptions(val autoGain: Boolean)
 
 /**
  * Cadena de efectos sobre UNA sesión de audio (una app / un reproductor).
- *  - Motor principal: DynamicsProcessing (API 28+): EQ de 10 o 31 bandas libres, preamp y limitador.
- *  - Respaldo: Equalizer clásico del dispositivo (bandas fijas del fabricante).
- *  - Extras: BassBoost, Virtualizer, LoudnessEnhancer.
+ * Se usa siempre desde un único hilo (el del servicio dedicado a efectos).
+ *
+ *  - Motor principal: DynamicsProcessing (Android 9+): EQ de 10/31 bandas, preamp, balance,
+ *    graves como estante de baja frecuencia, loudness y limitador final (sin saturación).
+ *  - Respaldo: Equalizer + BassBoost + LoudnessEnhancer del sistema.
+ *  - Virtualizer para el efecto espacial en ambos motores.
  */
-class EffectChain(private val session: Int) {
+class EffectChain(private val session: Int, private val onControlChange: () -> Unit) {
     private var dp: DynamicsProcessing? = null
     private var dpBands = -1
+    private var dpGains: FloatArray? = null
+    private var dpInput: Pair<Float, Float>? = null
     private var eq: Equalizer? = null
     private var bass: BassBoost? = null
     private var virt: Virtualizer? = null
     private var loud: LoudnessEnhancer? = null
 
+    private var last: Pair<EqProfile?, ApplyOptions>? = null
+    @Volatile var lostControl = false
+        private set
+
     var engine: String = "—"
         private set
 
-    /** Aplica un perfil (o desactiva todo si es null). Devuelve true si algo quedó activo. */
-    fun apply(p: EqProfile?): Boolean {
-        if (p == null) { release(); engine = "Sin ecualizar"; return false }
-        var ok = false
-        if (Build.VERSION.SDK_INT >= 28) ok = applyDynamics(p)
-        if (!ok) ok = applyClassic(p)
-        applyExtras(p)
-        if (!ok) engine = "No compatible"
-        return ok
+    /** Fuerza a reaplicar todo en la próxima llamada (p. ej. al recuperar el control del efecto). */
+    fun invalidate() { last = null; dpGains = null; dpInput = null }
+
+    /** Aplica un perfil (o desactiva todo si es null). */
+    fun apply(p: EqProfile?, opt: ApplyOptions) {
+        val key = p?.copy(id = "", name = "", base = null) to opt
+        if (key == last) return
+        last = key
+        if (p == null) { release(); engine = "Sin ecualizar"; return }
+        var ok = Build.VERSION.SDK_INT >= 28 && applyDynamics(p, opt)
+        if (ok) {
+            releaseClassic()
+        } else {
+            ok = applyClassic(p, opt)
+        }
+        virt = tune(virt, p.spatial > 0, { Virtualizer(PRIORITY, session) }) { v ->
+            if (v.strengthSupported) v.setStrength((p.spatial * 10).coerceIn(0, 1000).toShort())
+        }
+        if (!ok) engine = "No compatible con este dispositivo"
     }
 
     // ---------- DynamicsProcessing ----------
-    private fun applyDynamics(p: EqProfile): Boolean = try {
+    private fun effectiveGains(p: EqProfile): FloatArray {
+        val f = Bands.freqs(p.bands)
+        return FloatArray(p.gains.size) { i ->
+            (p.gains[i] + p.bass / 100f * 10f * Bands.bassWeight(f[i])).clampTo(-MAX_RANGE, MAX_RANGE + 10f)
+        }
+    }
+
+    private fun channelGains(p: EqProfile, g: FloatArray, opt: ApplyOptions): Pair<Float, Float> {
+        val headroom = if (opt.autoGain) -max(0f, g.maxOrNull() ?: 0f) else 0f
+        val common = p.preamp + p.loudness + headroom
+        fun att(b: Int): Float { // atenuación del canal opuesto al balance
+            val lin = 1f - abs(b) / 100f
+            return if (lin <= 0.001f) -60f else 20f * log10(lin)
+        }
+        val l = common + if (p.balance > 0) att(p.balance) else 0f
+        val r = common + if (p.balance < 0) att(p.balance) else 0f
+        return l to r
+    }
+
+    private fun applyDynamics(p: EqProfile, opt: ApplyOptions): Boolean = try {
         val n = p.gains.size
+        val freqs = Bands.freqs(p.bands)
+        val cut = FloatArray(n) { i -> if (i < n - 1) sqrt(freqs[i] * freqs[i + 1]) else 22000f }
+        val g = effectiveGains(p)
         if (dp == null || dpBands != n) {
             dp?.release(); dp = null
             val cfg = DynamicsProcessing.Config.Builder(
                 DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
                 2, true, n, false, 0, false, 0, true
             ).build()
-            dp = DynamicsProcessing(0, session, cfg).also { it.enabled = true }
-            dpBands = n
-            dp!!.setLimiterAllChannelsTo(
-                DynamicsProcessing.Limiter(true, true, 0, 1f, 80f, 10f, -1.5f, 0f)
-            )
+            val d = DynamicsProcessing(PRIORITY, session, cfg)
+            d.setControlStatusListener { _, granted -> controlChanged(granted) }
+            d.setLimiterAllChannelsTo(DynamicsProcessing.Limiter(true, true, 0, 1f, 80f, 10f, -1f, 0f))
+            dp = d; dpBands = n; dpGains = null; dpInput = null
         }
         val d = dp!!
-        val freqs = Bands.freqs(p.bands)
-        for (ch in 0 until 2) {
-            val eqCfg = DynamicsProcessing.Eq(true, true, n)
-            for (i in 0 until n) {
-                // El cutoff de cada banda es su borde superior: media geométrica con la siguiente.
-                val cutoff = if (i < n - 1) sqrt(freqs[i] * freqs[i + 1]) else 22000f
-                eqCfg.setBand(i, DynamicsProcessing.EqBand(true, cutoff, p.gains[i]))
-            }
-            d.setPreEqByChannelIndex(ch, eqCfg)
+        val prev = dpGains
+        if (prev == null) {
+            val e = DynamicsProcessing.Eq(true, true, n)
+            for (i in 0 until n) e.setBand(i, DynamicsProcessing.EqBand(true, cut[i], g[i]))
+            d.setPreEqAllChannelsTo(e)
+        } else {
+            // Solo las bandas que cambiaron: menos llamadas al sistema mientras se arrastra un fader.
+            for (i in 0 until n) if (prev[i] != g[i]) d.setPreEqBandAllChannelsTo(i, DynamicsProcessing.EqBand(true, cut[i], g[i]))
         }
-        d.setInputGainAllChannelsTo(p.preamp)
-        d.enabled = true
-        engine = "DynamicsProcessing · ${n} bandas"
-        eq?.release(); eq = null
+        dpGains = g
+        val ch = channelGains(p, g, opt)
+        if (ch != dpInput) {
+            d.setInputGainbyChannel(0, ch.first)
+            d.setInputGainbyChannel(1, ch.second)
+            dpInput = ch
+        }
+        if (!d.enabled) d.enabled = true
+        engine = "DynamicsProcessing · $n bandas"
         true
     } catch (t: Throwable) {
-        Log.w("AuroraEQ", "DynamicsProcessing no disponible en sesión $session: ${t.message}")
-        dp?.release(); dp = null; dpBands = -1
+        Log.w(TAG, "DynamicsProcessing no disponible en sesión $session: ${t.message}")
+        runCatching { dp?.release() }; dp = null; dpBands = -1; dpGains = null; dpInput = null
         false
     }
 
     // ---------- Equalizer clásico (respaldo) ----------
-    private fun applyClassic(p: EqProfile): Boolean = try {
-        if (eq == null) eq = Equalizer(0, session)
-        val e = eq!!
-        val range = e.bandLevelRange // milibelios
-        val src = Bands.freqs(p.bands)
-        for (b in 0 until e.numberOfBands) {
-            val centerHz = e.getCenterFreq(b.toShort()) / 1000f
-            val g = Bands.gainAt(src, p.gains, centerHz) + p.preamp
-            val mb = (g * 100).toInt().coerceIn(range[0].toInt(), range[1].toInt())
-            e.setBandLevel(b.toShort(), mb.toShort())
+    private fun applyClassic(p: EqProfile, opt: ApplyOptions): Boolean {
+        val ok = try {
+            if (eq == null) eq = Equalizer(PRIORITY, session).also { e ->
+                e.setControlStatusListener { _, granted -> controlChanged(granted) }
+            }
+            val e = eq!!
+            val range = e.bandLevelRange // milibelios
+            val src = Bands.freqs(p.bands)
+            val values = (0 until e.numberOfBands).map { b -> Bands.gainAt(src, p.gains, e.getCenterFreq(b.toShort()) / 1000f) }
+            val headroom = if (opt.autoGain) -max(0f, values.maxOrNull() ?: 0f) else 0f
+            values.forEachIndexed { b, v ->
+                val mb = ((v + p.preamp + headroom) * 100).toInt().coerceIn(range[0].toInt(), range[1].toInt())
+                e.setBandLevel(b.toShort(), mb.toShort())
+            }
+            e.enabled = true
+            engine = "Ecualizador del sistema · ${e.numberOfBands} bandas"
+            true
+        } catch (t: Throwable) {
+            Log.w(TAG, "Equalizer no disponible en sesión $session: ${t.message}")
+            runCatching { eq?.release() }; eq = null
+            false
         }
-        e.enabled = true
-        engine = "Ecualizador del sistema · ${e.numberOfBands} bandas"
-        true
-    } catch (t: Throwable) {
-        Log.w("AuroraEQ", "Equalizer no disponible en sesión $session: ${t.message}")
-        eq?.release(); eq = null
-        false
-    }
-
-    // ---------- Graves, espacial, loudness ----------
-    private fun applyExtras(p: EqProfile) {
-        bass = tune(bass, p.bass > 0, { BassBoost(0, session) }) { b ->
+        bass = tune(bass, p.bass > 0, { BassBoost(PRIORITY, session) }) { b ->
             if (b.strengthSupported) b.setStrength((p.bass * 10).coerceIn(0, 1000).toShort())
-        }
-        virt = tune(virt, p.spatial > 0, { Virtualizer(0, session) }) { v ->
-            if (v.strengthSupported) v.setStrength((p.spatial * 10).coerceIn(0, 1000).toShort())
         }
         loud = tune(loud, p.loudness > 0f, { LoudnessEnhancer(session) }) { l ->
             l.setTargetGain((p.loudness * 100).toInt())
         }
+        return ok
+    }
+
+    private fun releaseClassic() {
+        runCatching { eq?.release() }; eq = null
+        runCatching { bass?.release() }; bass = null
+        runCatching { loud?.release() }; loud = null
     }
 
     private fun <T : AudioEffect> tune(cur: T?, wanted: Boolean, create: () -> T, set: (T) -> Unit): T? {
-        if (!wanted) { cur?.release(); return null }
+        if (!wanted) { runCatching { cur?.release() }; return null }
         return try {
             val fx = cur ?: create()
             set(fx)
-            fx.enabled = true
+            if (!fx.enabled) fx.enabled = true
             fx
         } catch (t: Throwable) {
-            Log.w("AuroraEQ", "Efecto no disponible: ${t.message}")
-            cur?.release(); null
+            Log.w(TAG, "Efecto no disponible: ${t.message}")
+            runCatching { cur?.release() }; null
         }
     }
 
+    private fun controlChanged(granted: Boolean) {
+        val wasLost = lostControl
+        lostControl = !granted
+        if (granted && wasLost) invalidate()
+        if (wasLost != lostControl) onControlChange()
+    }
+
     fun release() {
-        runCatching { dp?.release() }; dp = null; dpBands = -1
-        runCatching { eq?.release() }; eq = null
-        runCatching { bass?.release() }; bass = null
+        runCatching { dp?.release() }; dp = null; dpBands = -1; dpGains = null; dpInput = null
+        releaseClassic()
         runCatching { virt?.release() }; virt = null
-        runCatching { loud?.release() }; loud = null
+        lostControl = false
+    }
+
+    fun dispose() { release(); last = null }
+
+    companion object {
+        private const val TAG = "AuroraEQ"
+        /** Prioridad alta: gana el control frente al EQ interno del reproductor. */
+        private const val PRIORITY = 10000
     }
 }
