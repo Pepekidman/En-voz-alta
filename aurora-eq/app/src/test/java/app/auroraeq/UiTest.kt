@@ -21,7 +21,7 @@ import java.io.File
 class UiTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
-    @Before fun reset() { Store.update { AppState(editingId = "rock") } }
+    @Before fun reset() { Store.update { AppState(editingId = "rock", defaultId = "rock") } }
 
     private fun shot(name: String) {
         val dir = File(System.getProperty("shots.dir") ?: "build/shots").apply { mkdirs() }

@@ -31,7 +31,24 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         Store.init(this)
         EqService.start(this)
+        handleEffectPanel(intent)
         setContent { AuroraTheme { Root() } }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        handleEffectPanel(intent)
+    }
+
+    /** Cuando un reproductor abre su botón "Ecualizador", nos pasa su sesión de audio: conectarla ya. */
+    private fun handleEffectPanel(i: android.content.Intent?) {
+        if (i?.action != android.media.audiofx.AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL) return
+        val session = i.getIntExtra(android.media.audiofx.AudioEffect.EXTRA_AUDIO_SESSION, -1)
+        if (session <= 0) return
+        val open = android.content.Intent(android.media.audiofx.AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION)
+            .putExtra(android.media.audiofx.AudioEffect.EXTRA_AUDIO_SESSION, session)
+            .putExtra(android.media.audiofx.AudioEffect.EXTRA_PACKAGE_NAME, i.getStringExtra(android.media.audiofx.AudioEffect.EXTRA_PACKAGE_NAME) ?: callingPackage ?: "desconocido")
+        runCatching { EqService.start(this, open) }
     }
 }
 

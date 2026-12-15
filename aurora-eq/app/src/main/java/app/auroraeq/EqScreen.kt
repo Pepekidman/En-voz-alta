@@ -46,6 +46,16 @@ fun EqScreen() {
     var dialog by remember { mutableStateOf<String?>(null) } // "new" | "rename" | "delete"
     val undo = remember { mutableStateListOf<EqProfile>() }
     val comparing by Runtime.compare.collectAsState()
+    val sessions by Runtime.sessions.collectAsState()
+    val out by Runtime.output.collectAsState()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    // App que está sonando (Spotify primero): lo que se edite aquí es lo que ella usa.
+    val playing = sessions.map { it.pkg }.distinct().sortedBy { if (it == "com.spotify.music") 0 else 1 }.firstOrNull()
+    val heard = s.profileFor(playing, out.key)
+    // Mantener la edición sincronizada con lo que realmente se oye.
+    LaunchedEffect(playing, heard?.id, out.key) {
+        heard?.let { h -> if (Store.state.value.editingId != h.id) Store.update { it.copy(editingId = h.id) } }
+    }
 
     fun save(n: EqProfile) = Store.update { st -> st.copy(profiles = st.profiles.map { if (it.id == n.id) n else it }) }
     /** Guarda un punto de deshacer antes de cada gesto o acción. */
@@ -68,8 +78,8 @@ fun EqScreen() {
             items(s.profiles, key = { it.id }) { pr ->
                 FilterChip(
                     selected = pr.id == p.id,
-                    onClick = { Store.update { it.copy(editingId = pr.id) } },
-                    label = { Text((if (pr.id == s.defaultId) "★ " else "") + pr.name) },
+                    onClick = { Store.update { it.select(pr.id, playing, out.key) } },
+                    label = { Text(pr.name) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = Color(0xFF123A4A), selectedLabelColor = C.Cyan,
                         containerColor = C.Surface, labelColor = C.Text
@@ -82,13 +92,13 @@ fun EqScreen() {
             }
         }
 
+        // --- qué se está oyendo ---
+        NowPlaying(s, playing, heard, out, appName = playing?.let { appLabel(ctx, it) })
+
         // --- barra de herramientas ---
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { Store.update { it.copy(defaultId = p.id) } }, enabled = s.defaultId != p.id) {
-                Icon(Icons.Filled.Star, null, Modifier.size(18.dp)); Spacer(Modifier.width(4.dp))
-                Text(if (s.defaultId == p.id) "Predeterminado" else "Usar por defecto", maxLines = 1)
-            }
-            Spacer(Modifier.weight(1f))
+            Text(p.name, color = C.Cyan, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 4.dp))
             IconButton(onClick = {
                 val last = undo.removeLastOrNull() ?: return@IconButton
                 if (Store.state.value.profile(last.id) != null) {
@@ -98,6 +108,7 @@ fun EqScreen() {
             CompareButton(comparing)
             RestoreMenu(p, onApply = { change(it) })
             MoreMenu(onRename = { dialog = "rename" }, onDuplicate = { dialog = "new" },
+                onMakeDefault = { Store.update { it.copy(defaultId = p.id) } }, isDefault = s.defaultId == p.id,
                 onDelete = { dialog = "delete" }, canDelete = s.profiles.size > 1)
         }
 
@@ -184,7 +195,7 @@ fun EqScreen() {
                     TextButton(enabled = name.isNotBlank(), onClick = {
                         if (mode == "new") {
                             val n = p.copy(id = "u" + System.currentTimeMillis(), name = name.trim(), base = p.copy(base = null))
-                            Store.update { it.copy(profiles = it.profiles + n, editingId = n.id) }
+                            Store.update { it.copy(profiles = it.profiles + n).select(n.id, playing, out.key) }
                         } else save(p.copy(name = name.trim()))
                         dialog = null
                     }) { Text("Aceptar") }
@@ -264,11 +275,19 @@ private fun RestoreMenu(p: EqProfile, onApply: (EqProfile) -> Unit) {
 }
 
 @Composable
-private fun MoreMenu(onRename: () -> Unit, onDuplicate: () -> Unit, onDelete: () -> Unit, canDelete: Boolean) {
+private fun MoreMenu(
+    onRename: () -> Unit, onDuplicate: () -> Unit, onMakeDefault: () -> Unit, isDefault: Boolean,
+    onDelete: () -> Unit, canDelete: Boolean
+) {
     var open by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { open = true }) { Icon(Icons.Filled.MoreVert, "Más opciones") }
         DropdownMenu(open, { open = false }) {
+            DropdownMenuItem(
+                text = { Text(if (isDefault) "Es el predeterminado" else "Usar para todas las apps sin perfil propio") },
+                leadingIcon = { Icon(Icons.Filled.Star, null) }, enabled = !isDefault,
+                onClick = { onMakeDefault(); open = false }
+            )
             DropdownMenuItem(text = { Text("Renombrar") }, leadingIcon = { Icon(Icons.Filled.Edit, null) }, onClick = { onRename(); open = false })
             DropdownMenuItem(text = { Text("Duplicar") }, leadingIcon = { Icon(Icons.Filled.ContentCopy, null) }, onClick = { onDuplicate(); open = false })
             DropdownMenuItem(
@@ -367,4 +386,36 @@ private fun smooth(freqs: FloatArray, gains: List<Float>, f: Float): Float {
     val t = (kotlin.math.ln(f / freqs[i]) / kotlin.math.ln(freqs[i + 1] / freqs[i]))
     val tt = (1f - kotlin.math.cos(t * Math.PI.toFloat())) / 2f
     return gains[i] + (gains[i + 1] - gains[i]) * tt
+}
+
+/** Tarjeta superior: qué app suena y qué perfil se le está aplicando ahora mismo. */
+@Composable
+private fun NowPlaying(s: AppState, playing: String?, heard: EqProfile?, out: OutputInfo, appName: String?) {
+    val target = s.target(playing, out.key)
+    Card2 {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (playing != null) AppIcon(playing, 36) else Icon(Icons.Filled.MusicNote, null, tint = C.Muted, modifier = Modifier.size(36.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (playing != null) "Sonando: $appName" else "Ninguna app conectada",
+                    color = C.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1
+                )
+                Text(
+                    when {
+                        !s.enabled -> "Ecualizador en pausa (interruptor de arriba)"
+                        heard == null -> "Esta app está en «Sin ecualizar»"
+                        target is Target.App -> "Perfil propio de la app: ${heard.name} · los cambios se oyen al instante"
+                        target is Target.Device -> "Perfil de ${out.name}: ${heard.name} · los cambios se oyen al instante"
+                        playing != null -> "Perfil: ${heard.name} · los cambios se oyen al instante"
+                        else -> "Reproduce música en Spotify; se editará el perfil predeterminado (${heard.name})"
+                    },
+                    color = if (!s.enabled || heard == null) C.Amber else C.Muted, fontSize = 12.sp
+                )
+            }
+            if (playing != null && heard == null) TextButton(onClick = {
+                Store.update { st -> st.copy(appMap = st.appMap - playing).let { n -> if (n.profileFor(playing, out.key) == null) n.copy(deviceMap = n.deviceMap - out.key) else n } }
+            }) { Text("Activar") }
+        }
+    }
 }

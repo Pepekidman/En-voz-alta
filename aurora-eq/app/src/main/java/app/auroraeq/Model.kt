@@ -145,6 +145,20 @@ data class AppState(
         return profile(id) ?: profiles.firstOrNull()
     }
 
+    /** Qué ajuste decide el sonido de esta app en esta salida (para editar exactamente lo que se oye). */
+    fun target(pkg: String?, deviceKey: String?): Target = when {
+        pkg != null && appMap.containsKey(pkg) -> Target.App(pkg)
+        deviceKey != null && deviceMap.containsKey(deviceKey) -> Target.Device(deviceKey)
+        else -> Target.Default
+    }
+
+    /** Elegir un perfil en la pantalla del EQ: pasa a sonar en lo que se está escuchando y queda en edición. */
+    fun select(id: String, pkg: String?, deviceKey: String?): AppState = when (val t = target(pkg, deviceKey)) {
+        is Target.App -> copy(appMap = appMap + (t.pkg to id), editingId = id)
+        is Target.Device -> copy(deviceMap = deviceMap + (t.key to id), editingId = id)
+        Target.Default -> copy(defaultId = id, editingId = id)
+    }
+
     /** Estado coherente tras cargar o editar (ids válidos, perfiles saneados). */
     fun sanitized(): AppState {
         val ps = profiles.map { it.sanitized() }.distinctBy { it.id }.ifEmpty { Presets.defaults() }
@@ -158,6 +172,12 @@ data class AppState(
             rangeDb = rangeDb.coerceIn(6, 24)
         )
     }
+}
+
+sealed class Target {
+    data class App(val pkg: String) : Target()
+    data class Device(val key: String) : Target()
+    object Default : Target()
 }
 
 fun Float.snap(step: Float = 0.5f): Float = (this / step).roundToInt() * step

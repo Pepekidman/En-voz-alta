@@ -49,4 +49,18 @@ class ModelTest {
         val mid = Bands.bassWeight(120f)
         assertTrue(mid in 0.01f..0.99f)
     }
+
+    @Test fun selectingProfileChangesWhatIsHeard() {
+        // sin asignaciones: cambia el predeterminado
+        var s = AppState(defaultId = "flat").select("rock", "spotify", "speaker")
+        assertEquals("rock", s.profileFor("spotify", "speaker")?.id)
+        assertEquals("rock", s.editingId)
+        // con perfil propio de la app: cambia el de la app, no el predeterminado
+        s = AppState(defaultId = "flat", appMap = mapOf("spotify" to "jazz")).select("rock", "spotify", "speaker")
+        assertEquals("rock", s.profileFor("spotify", "speaker")?.id)
+        assertEquals("flat", s.defaultId)
+        // con perfil del altavoz Bluetooth: cambia el del dispositivo
+        s = AppState(deviceMap = mapOf("bt:jbl" to "bass")).select("pop", "spotify", "bt:jbl")
+        assertEquals("pop", s.deviceMap["bt:jbl"])
+    }
 }
