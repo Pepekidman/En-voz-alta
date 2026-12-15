@@ -10,7 +10,7 @@ Ecualizador para Android (9+ recomendado, mínimo Android 8) con perfiles por ap
 - Exportar/importar perfiles; compensación automática de volumen.
 - Aparece como "ecualizador del sistema" (`DISPLAY_AUDIO_EFFECT_CONTROL_PANEL`) para reproductores que lo abren.
 
-Instalar: `dist/AuroraEQ-1.1.0.apk` (permitir "instalar apps desconocidas").
+Instalar: `dist/AuroraEQ-1.2.0.apk` (permitir "instalar apps desconocidas").
 Compilar: `ANDROID_HOME=<sdk> ./gradlew assembleRelease` (JDK 17+). Firmado con clave de depuración; usar clave propia para Play Store.
 
 Límite: solo procesa apps que publican su sesión de audio (Spotify, YouTube Music, la mayoría de reproductores). Apps que no lo hacen no pueden ecualizarse por separado sin root/Shizuku.

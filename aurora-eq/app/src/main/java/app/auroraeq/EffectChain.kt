@@ -36,6 +36,8 @@ class EffectChain(private val session: Int, private val onControlChange: () -> U
     private var loud: LoudnessEnhancer? = null
 
     private var last: Pair<EqProfile?, ApplyOptions>? = null
+    private var fadedIn = false
+    private val reclaims = ArrayDeque<Long>()
     @Volatile var lostControl = false
         private set
 
@@ -96,12 +98,30 @@ class EffectChain(private val session: Int, private val onControlChange: () -> U
             ).build()
             val d = DynamicsProcessing(PRIORITY, session, cfg)
             d.setControlStatusListener { _, granted -> controlChanged(granted) }
+            d.setEnableStatusListener { _, enabled -> if (!enabled) onControlChange() }
             d.setLimiterAllChannelsTo(DynamicsProcessing.Limiter(true, true, 0, 1f, 80f, 10f, -1f, 0f))
             dp = d; dpBands = n; dpGains = null; dpInput = null
         }
         val d = dp!!
         val prev = dpGains
-        if (prev == null) {
+        if (prev == null && !fadedIn) {
+            // Primera vez en esta sesión: entra gradualmente desde el sonido original (sin golpe de volumen).
+            fadedIn = true
+            val ch = channelGains(p, g, opt)
+            d.setInputGainAllChannelsTo(0f)
+            val e = DynamicsProcessing.Eq(true, true, n)
+            for (i in 0 until n) e.setBand(i, DynamicsProcessing.EqBand(true, cut[i], 0f))
+            d.setPreEqAllChannelsTo(e)
+            d.enabled = true
+            for (k in 1..FADE_STEPS) {
+                val f = k / FADE_STEPS.toFloat()
+                for (i in 0 until n) d.setPreEqBandAllChannelsTo(i, DynamicsProcessing.EqBand(true, cut[i], g[i] * f))
+                d.setInputGainbyChannel(0, ch.first * f)
+                d.setInputGainbyChannel(1, ch.second * f)
+                Thread.sleep(FADE_STEP_MS)
+            }
+            dpInput = ch
+        } else if (prev == null) {
             val e = DynamicsProcessing.Eq(true, true, n)
             for (i in 0 until n) e.setBand(i, DynamicsProcessing.EqBand(true, cut[i], g[i]))
             d.setPreEqAllChannelsTo(e)
@@ -180,7 +200,29 @@ class EffectChain(private val session: Int, private val onControlChange: () -> U
         val wasLost = lostControl
         lostControl = !granted
         if (granted && wasLost) invalidate()
-        if (wasLost != lostControl) onControlChange()
+        onControlChange()
+    }
+
+    /** true si otro ecualizador (fabricante, reproductor) nos quitó el control o desactivó el efecto. */
+    fun needsReclaim(): Boolean {
+        if (last?.first == null) return false
+        val fx: AudioEffect = dp ?: eq ?: return false
+        return runCatching { !fx.hasControl() || !fx.enabled }.getOrDefault(true)
+    }
+
+    /**
+     * Vuelve a crear los efectos para recuperar el control (el último creado con prioridad máxima gana).
+     * Limitado a 6 intentos por minuto para no entrar en una pelea infinita con otra app.
+     */
+    fun reclaim(p: EqProfile?, opt: ApplyOptions): Boolean {
+        val now = System.currentTimeMillis()
+        while (reclaims.isNotEmpty() && now - reclaims.first() > 60_000) reclaims.removeFirst()
+        if (reclaims.size >= 6) { lostControl = true; return false }
+        reclaims.addLast(now)
+        release()
+        last = null
+        apply(p, opt)
+        return true
     }
 
     fun release() {
@@ -194,7 +236,9 @@ class EffectChain(private val session: Int, private val onControlChange: () -> U
 
     companion object {
         private const val TAG = "AuroraEQ"
-        /** Prioridad alta: gana el control frente al EQ interno del reproductor. */
-        private const val PRIORITY = 10000
+        /** Prioridad máxima: gana el control frente al EQ del reproductor o del fabricante. */
+        private const val PRIORITY = Int.MAX_VALUE
+        private const val FADE_STEPS = 10
+        private const val FADE_STEP_MS = 30L
     }
 }

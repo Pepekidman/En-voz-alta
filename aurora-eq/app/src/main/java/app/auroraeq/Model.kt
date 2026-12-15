@@ -131,7 +131,7 @@ data class AppState(
     val seenApps: List<String> = emptyList(),
     val rangeDb: Int = 18,
     val useSession0: Boolean = false,
-    val autoGain: Boolean = false                        // compensa refuerzos para evitar saturación
+    val autoGain: Boolean = true                         // compensa refuerzos: nunca más fuerte que el original
 ) {
     fun profile(id: String?): EqProfile? = profiles.firstOrNull { it.id == id }
     val editing: EqProfile get() = profile(editingId) ?: profiles.first()

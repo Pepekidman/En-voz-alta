@@ -49,7 +49,7 @@ fun SettingsScreen() {
         Card2 {
             SettingSwitch(
                 "Compensación automática de volumen",
-                "Baja la ganancia general lo mismo que la banda más reforzada: más limpio, sin saturación, algo menos de volumen.",
+                "Recomendado. Baja la ganancia general lo mismo que la banda más reforzada: al activar el EQ el volumen no se dispara ni satura.",
                 s.autoGain
             ) { v -> Store.update { it.copy(autoGain = v) } }
         }

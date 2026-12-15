@@ -13,6 +13,7 @@ import android.content.pm.ServiceInfo
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
 import android.media.audiofx.AudioEffect
 import android.os.Build
 import android.os.IBinder
@@ -21,6 +22,8 @@ import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
@@ -46,6 +49,43 @@ class EqService : Service() {
         override fun onReceive(c: Context, i: Intent) = handleSessionIntent(Intent(i))
     }
 
+    private val volumeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) = scheduleHealthCheck()
+    }
+
+    private val playbackCb = object : AudioManager.AudioPlaybackCallback() {
+        override fun onPlaybackConfigChanged(configs: MutableList<AudioPlaybackConfiguration>?) = scheduleHealthCheck()
+    }
+
+    private var healthJob: Job? = null
+
+    /** Revisa en breve (agrupa varias pulsaciones de volumen seguidas). */
+    private fun scheduleHealthCheck() {
+        healthJob?.cancel()
+        healthJob = scope.launch(fx) { delay(250); checkHealth() }
+    }
+
+    /** Solo en `fx`: recupera el control de los efectos que otra app nos quitó. */
+    private fun checkHealth() {
+        val s = Store.state.value
+        val dev = Runtime.output.value.key
+        val on = s.enabled && !Runtime.compare.value
+        val opt = ApplyOptions(s.autoGain)
+        var changed = false
+        chains.values.forEach { (pkg, chain) ->
+            if (chain.needsReclaim()) { chain.reclaim(if (on) s.profileFor(pkg, dev) else null, opt); changed = true }
+        }
+        globalChain?.let { g -> if (g.needsReclaim()) { g.reclaim(if (on) s.profileFor(null, dev) else null, opt); changed = true } }
+        if (changed) publishSessions()
+    }
+
+    private fun publishSessions() {
+        Runtime.sessions.value = chains.map { (id, v) ->
+            ActiveSession(id, v.first, v.second.engine, if (v.second.lostControl) "Otro ecualizador (p. ej. el del fabricante) insiste en tomar el control" else null)
+        }
+        updateNotification()
+    }
+
     private val deviceCb = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>?) = refreshOutput()
         override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>?) = refreshOutput()
@@ -67,6 +107,16 @@ class EqService : Service() {
         ContextCompat.registerReceiver(this, sessionReceiver, f, ContextCompat.RECEIVER_EXPORTED)
         am.registerAudioDeviceCallback(deviceCb, null)
         refreshOutput()
+
+        // Vigilancia: al cambiar el volumen o la reproducción, el EQ del fabricante suele retomar el control.
+        ContextCompat.registerReceiver(this, volumeReceiver, IntentFilter(VOLUME_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
+        am.registerAudioPlaybackCallback(playbackCb, null)
+        scope.launch(fx) {
+            while (true) {
+                delay(3000)
+                if (chains.isNotEmpty() || globalChain != null) checkHealth()
+            }
+        }
 
         // Cualquier cambio relevante -> reaplicar. `conflate` descarta pasos intermedios al arrastrar rápido.
         scope.launch {
@@ -94,6 +144,8 @@ class EqService : Service() {
         Runtime.running.value = false
         runCatching { unregisterReceiver(sessionReceiver) }
         runCatching { am.unregisterAudioDeviceCallback(deviceCb) }
+        runCatching { unregisterReceiver(volumeReceiver) }
+        runCatching { am.unregisterAudioPlaybackCallback(playbackCb) }
         Store.persistNow()
         scope.cancel()
         // Liberar efectos en su hilo; el proceso puede seguir vivo con la interfaz abierta.
@@ -118,7 +170,7 @@ class EqService : Service() {
             if (open) {
                 if (chains[session]?.first == pkg) return@launch // aviso repetido de la misma sesión
                 chains.remove(session)?.second?.dispose()
-                chains[session] = pkg to EffectChain(session) { scope.launch(fx) { reapply() } }
+                chains[session] = pkg to EffectChain(session) { scheduleHealthCheck() }
                 // Evita acumular sesiones huérfanas de apps que nunca avisan el cierre.
                 while (chains.size > MAX_SESSIONS) chains.remove(chains.keys.first())?.second?.dispose()
             } else {
@@ -137,17 +189,14 @@ class EqService : Service() {
         chains.values.forEach { (pkg, chain) -> chain.apply(if (on) s.profileFor(pkg, dev) else null, opt) }
         // Mezcla global (sesión 0): opcional; en muchos equipos modernos no tiene efecto.
         if (s.useSession0) {
-            val g = globalChain ?: EffectChain(0) { scope.launch(fx) { reapply() } }.also { globalChain = it }
+            val g = globalChain ?: EffectChain(0) { scheduleHealthCheck() }.also { globalChain = it }
             g.apply(if (on) s.profileFor(null, dev) else null, opt)
             Runtime.globalEngine.value = g.engine
         } else {
             globalChain?.dispose(); globalChain = null
             Runtime.globalEngine.value = null
         }
-        Runtime.sessions.value = chains.map { (id, v) ->
-            ActiveSession(id, v.first, v.second.engine, if (v.second.lostControl) "Otra app (p. ej. el EQ del fabricante) tomó el control" else null)
-        }
-        updateNotification()
+        publishSessions()
     }
 
     // ---------- salida de audio (altavoz / cable / Bluetooth) ----------
@@ -238,6 +287,7 @@ class EqService : Service() {
         const val NOTIF_ID = 17
         const val ACTION_TOGGLE = "app.auroraeq.TOGGLE"
         private const val MAX_SESSIONS = 24
+        private const val VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
         private const val TYPE_BLE_HEADSET = 26
         private const val TYPE_BLE_SPEAKER = 27
         private const val TYPE_BLE_BROADCAST = 30

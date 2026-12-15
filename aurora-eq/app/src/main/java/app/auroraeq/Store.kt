@@ -83,7 +83,7 @@ object Store {
 
     private fun encode(s: AppState) = JSONObject().apply {
         put("enabled", s.enabled); put("defaultId", s.defaultId); put("editingId", s.editingId)
-        put("rangeDb", s.rangeDb); put("useSession0", s.useSession0); put("autoGain", s.autoGain)
+        put("v", 2); put("rangeDb", s.rangeDb); put("useSession0", s.useSession0); put("autoGain", s.autoGain)
         put("profiles", JSONArray().also { a -> s.profiles.forEach { a.put(encodeProfile(it)) } })
         put("appMap", JSONObject(s.appMap as Map<*, *>))
         put("deviceMap", JSONObject(s.deviceMap as Map<*, *>))
@@ -110,7 +110,8 @@ object Store {
             seenApps = seen,
             rangeDb = o.optInt("rangeDb", 18),
             useSession0 = o.optBoolean("useSession0", false),
-            autoGain = o.optBoolean("autoGain", false)
+            // v2: la compensación pasa a estar activa por defecto (evita el salto de volumen al activar)
+            autoGain = if (o.optInt("v", 1) < 2) true else o.optBoolean("autoGain", true)
         )
     }
 }
