@@ -11,6 +11,7 @@ import app.imprimirlibre.ipp.IppTag
 import app.imprimirlibre.ipp.Printer
 import app.imprimirlibre.ipp.PrinterCaps
 import app.imprimirlibre.ipp.PwgRasterWriter
+import app.imprimirlibre.ipp.UrfRasterWriter
 import app.imprimirlibre.model.DuplexMode
 import app.imprimirlibre.model.PrintSettings
 import java.io.BufferedOutputStream
@@ -34,17 +35,18 @@ object PrintJob {
         val spool = File(ctx.cacheDir, "job.spool")
         // Orden de intento; si la impresora acepta el trabajo pero lo aborta, se prueba el siguiente formato.
         val chain = ArrayList<String>()
-        if (caps == null) { chain.add("image/pwg-raster"); chain.add("application/pdf"); chain.add("image/jpeg") }
+        if (caps == null) { chain.add("image/pwg-raster"); chain.add("image/urf"); chain.add("application/pdf"); chain.add("image/jpeg") }
         else {
             if (caps.supportsPdf) chain.add("application/pdf")
             if (caps.supportsPwg) chain.add("image/pwg-raster")
+            if (caps.supportsUrf) chain.add("image/urf")
             if (caps.supportsJpeg) chain.add("image/jpeg")
-            if (chain.isEmpty()) { chain.add("image/pwg-raster"); chain.add("application/pdf") }
+            if (chain.isEmpty()) { chain.add("image/pwg-raster"); chain.add("image/urf"); chain.add("application/pdf") }
         }
         val errors = ArrayList<String>()
         try {
             for (fmt in chain) {
-                val label = when (fmt) { "application/pdf" -> "PDF"; "image/pwg-raster" -> "PWG"; else -> "JPEG" }
+                val label = when (fmt) { "application/pdf" -> "PDF"; "image/pwg-raster" -> "PWG"; "image/urf" -> "URF"; else -> "JPEG" }
                 try {
                     var last = Result(true, "")
                     if (fmt == "image/jpeg") {
@@ -59,7 +61,8 @@ object PrintJob {
                     errors.add("$label: ${e.message ?: e.javaClass.simpleName}")
                 }
             }
-            return Result(false, "La impresora no aceptó el trabajo. " + errors.joinToString(" | "))
+            return Result(false, "La impresora no aceptó el trabajo. " + errors.joinToString(" | ") +
+                (caps?.let { " · Formatos de la impresora: ${it.formats.joinToString().ifEmpty { "(no informa)" }}" } ?: ""))
         } finally {
             spool.delete()
         }
@@ -72,7 +75,8 @@ object PrintJob {
     ): Result {
         val total = r.sheetCount
         when (format) {
-            "image/pwg-raster" -> writePwg(r, s, caps, spool, progress)
+            "image/pwg-raster" -> writePwg(r, s, caps, spool, progress, false)
+            "image/urf" -> writePwg(r, s, caps, spool, progress, true)
             "application/pdf" -> writePdf(r, spool, progress)
             else -> writeJpeg(r, onlySheet, spool)
         }
@@ -122,18 +126,22 @@ object PrintJob {
         return list.minByOrNull { Math.abs(it - 300) } ?: 300
     }
 
-    private fun writePwg(r: SheetRenderer, s: PrintSettings, caps: PrinterCaps?, f: File, progress: (String, Float) -> Unit) {
-        val dpi = pickDpi(caps)
-        val gray = !s.color && (caps == null || caps.pwgTypes.isEmpty() || caps.pwgTypes.contains("sgray_8"))
+    private fun writePwg(r: SheetRenderer, s: PrintSettings, caps: PrinterCaps?, f: File, progress: (String, Float) -> Unit, isUrf: Boolean) {
+        val urfDpis = caps?.urfDpis.orEmpty()
+        val dpi = if (isUrf) (if (urfDpis.isEmpty() || urfDpis.contains(300)) 300 else urfDpis.minByOrNull { Math.abs(it - 300) } ?: 300) else pickDpi(caps)
+        val gray = !s.color && (if (isUrf) (caps == null || caps.urf.isEmpty() || caps.urf.contains("W8")) else (caps == null || caps.pwgTypes.isEmpty() || caps.pwgTypes.contains("sgray_8")))
         val w = r.pxWidth(dpi, true)
         val h = r.pxHeight(dpi, true)
         val bandH = (16_000_000 / w).coerceIn(128, h)
         BufferedOutputStream(f.outputStream(), 1 shl 16).use { os ->
-            val pwg = PwgRasterWriter(os)
+            val pwgW = PwgRasterWriter(os)
+            val urfW = if (isUrf) UrfRasterWriter(os, r.sheetCount) else null
+            val pwg = urfW?.lines ?: pwgW
             val mediaName = if (s.customPaperPt == null) s.paper.pwg else ""
             for (sheet in 0 until r.sheetCount) {
                 progress("Preparando hoja ${sheet + 1} de ${r.sheetCount}…", sheet.toFloat() / r.sheetCount)
-                pwg.startPage(
+                if (urfW != null) urfW.startPage(w, h, dpi, gray, when (s.duplex) { DuplexMode.OFF -> 1; DuplexMode.LONG -> 2; DuplexMode.SHORT -> 3 }, s.quality.ipp)
+                else pwgW.startPage(
                     PwgRasterWriter.PageInfo(
                         w, h, dpi, Math.round(r.paperWPt), Math.round(r.paperHPt), gray,
                         s.duplex != DuplexMode.OFF, s.duplex == DuplexMode.SHORT, s.copies.coerceAtLeast(1), r.sheetCount, mediaName

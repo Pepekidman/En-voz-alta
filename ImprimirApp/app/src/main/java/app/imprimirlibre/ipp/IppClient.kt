@@ -87,7 +87,7 @@ object IppClient {
                     "printer-name", "printer-make-and-model", "document-format-supported", "sides-supported",
                     "color-supported", "print-color-mode-supported", "media-supported", "print-quality-supported",
                     "copies-supported", "pwg-raster-document-resolution-supported",
-                    "pwg-raster-document-type-supported", "print-scaling-supported", "printer-state",
+                    "pwg-raster-document-type-supported", "print-scaling-supported", "urf-supported", "printer-state",
                     "printer-state-reasons"
                 )
             ).toBytes()

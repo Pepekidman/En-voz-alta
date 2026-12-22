@@ -179,10 +179,18 @@ class PrinterCaps(
     val copiesMax: Int?,
     val pwgResolutions: List<Int>,
     val pwgTypes: List<String>,
-    val scalings: List<String>
+    val scalings: List<String>,
+    val urf: List<String> = emptyList()
 ) {
     val supportsPwg get() = formats.any { it.equals("image/pwg-raster", true) }
     val supportsPdf get() = formats.any { it.equals("application/pdf", true) }
+    val supportsUrf get() = formats.any { it.equals("image/urf", true) }
+    /** Resoluciones (ppp) declaradas en urf-supported (RS300, RS300-600…). */
+    val urfDpis: List<Int> get() = urf.filter { it.startsWith("RS") }.flatMap { e ->
+        val m = Regex("RS(\\d+)(?:-(\\d+))?").find(e) ?: return@flatMap emptyList<Int>()
+        val a = m.groupValues[1].toInt(); val b = m.groupValues[2].toIntOrNull()
+        if (b == null) listOf(a) else listOf(a, b) + (if (300 in a..b) listOf(300) else emptyList())
+    }.distinct()
     val supportsJpeg get() = formats.any { it.equals("image/jpeg", true) }
     val supportsDuplex get() = sides.any { it.startsWith("two-sided") }
 
@@ -206,7 +214,8 @@ class PrinterCaps(
                 copiesMax = (copies as? IntRange)?.last,
                 pwgResolutions = dpis,
                 pwgTypes = strs("pwg-raster-document-type-supported"),
-                scalings = strs("print-scaling-supported")
+                scalings = strs("print-scaling-supported"),
+                urf = strs("urf-supported")
             )
         }
     }

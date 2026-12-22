@@ -34,9 +34,10 @@ jobs:
         run: |
           mkdir -p ImprimirApp/dist
           cp ImprimirApp/app/build/outputs/apk/release/app-release.apk ImprimirApp/dist/imprimir-libre.apk
+          (cd ImprimirApp/dist && zip -q imprimir-libre.zip imprimir-libre.apk)
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
-          git add -f ImprimirApp/dist/imprimir-libre.apk
+          git add -f ImprimirApp/dist/imprimir-libre.apk ImprimirApp/dist/imprimir-libre.zip
           git diff --cached --quiet || (git commit -m "APK compilado por CI" && git push origin HEAD:${{ github.ref_name }})
       - name: Publicar en Releases
         working-directory: .
@@ -44,4 +45,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete apk-latest --cleanup-tag -y || true
-          gh release create apk-latest ImprimirApp/dist/imprimir-libre.apk --prerelease --target ${{ github.sha }} --title "Imprimir Libre (APK)" --notes "APK de Imprimir Libre compilado automáticamente."
+          gh release create apk-latest ImprimirApp/dist/imprimir-libre.apk ImprimirApp/dist/imprimir-libre.zip --prerelease --target ${{ github.sha }} --title "Imprimir Libre (APK)" --notes "APK de Imprimir Libre compilado automáticamente."

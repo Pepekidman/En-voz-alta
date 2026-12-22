@@ -119,3 +119,24 @@ class PwgRasterWriter(private val out: OutputStream) {
         }
     }
 }
+
+/** Escritor de Apple Raster (image/urf), el formato nativo de AirPrint. Comparte la compresión de líneas con PWG. */
+class UrfRasterWriter(private val out: OutputStream, private val pageCount: Int) {
+    val lines = PwgRasterWriter(out)
+    private var started = false
+
+    fun startPage(widthPx: Int, heightPx: Int, dpi: Int, gray: Boolean, duplex: Int, quality: Int) {
+        if (!started) {
+            out.write("UNIRAST\u0000".toByteArray(Charsets.ISO_8859_1))
+            out.write(java.nio.ByteBuffer.allocate(4).putInt(pageCount).array())
+            started = true
+        }
+        val h = java.nio.ByteBuffer.allocate(32)
+        h.put(0, (if (gray) 8 else 24).toByte())
+        h.put(1, (if (gray) 0 else 1).toByte())
+        h.put(2, duplex.toByte())
+        h.put(3, quality.toByte())
+        h.putInt(12, widthPx); h.putInt(16, heightPx); h.putInt(20, dpi)
+        out.write(h.array())
+    }
+}
