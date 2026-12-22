@@ -117,4 +117,17 @@ object IppClient {
         }
         return finish(c)
     }
+
+    /** Estado del trabajo (job-state, motivos). null si la impresora no soporta la consulta. */
+    fun jobState(p: Printer, jobId: Int): Pair<Int, String>? = try {
+        val req = IppRequest(IppOp.GET_JOB_ATTRIBUTES, 2).standardHeader(p.ippUri)
+            .integer("job-id", jobId)
+            .keywords("requested-attributes", listOf("job-state", "job-state-reasons", "job-state-message"))
+            .toBytes()
+        val r = post(p, req, 6000)
+        val a = r.attrs(IppTag.JOB)
+        val st = a["job-state"]?.firstOrNull() as? Int
+        if (!r.ok || st == null) null
+        else Pair(st, (a["job-state-reasons"].orEmpty().joinToString(", ") + (a["job-state-message"]?.firstOrNull()?.let { " $it" } ?: "")).trim())
+    } catch (_: Exception) { null }
 }

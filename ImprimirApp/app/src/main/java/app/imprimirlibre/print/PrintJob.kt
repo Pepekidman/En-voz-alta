@@ -32,22 +32,34 @@ object PrintJob {
         val sheets = renderer.sheetCount
         if (sheets == 0) return Result(false, "No hay páginas para imprimir")
         val spool = File(ctx.cacheDir, "job.spool")
+        // Orden de intento; si la impresora acepta el trabajo pero lo aborta, se prueba el siguiente formato.
+        val chain = ArrayList<String>()
+        if (caps == null) { chain.add("image/pwg-raster"); chain.add("application/pdf"); chain.add("image/jpeg") }
+        else {
+            if (caps.supportsPdf) chain.add("application/pdf")
+            if (caps.supportsPwg) chain.add("image/pwg-raster")
+            if (caps.supportsJpeg) chain.add("image/jpeg")
+            if (chain.isEmpty()) { chain.add("image/pwg-raster"); chain.add("application/pdf") }
+        }
+        val errors = ArrayList<String>()
         try {
-            return when {
-                caps == null || caps.supportsPwg || (!caps.supportsPdf && !caps.supportsJpeg) ->
-                    sendOne(ctx, printer, caps, renderer, s, jobName, "image/pwg-raster", spool, progress)
-                caps.supportsPdf -> sendOne(ctx, printer, caps, renderer, s, jobName, "application/pdf", spool, progress)
-                else -> {
+            for (fmt in chain) {
+                val label = when (fmt) { "application/pdf" -> "PDF"; "image/pwg-raster" -> "PWG"; else -> "JPEG" }
+                try {
                     var last = Result(true, "")
-                    for (i in 0 until sheets) {
-                        last = sendOne(ctx, printer, caps, renderer, s, jobName, "image/jpeg", spool, progress, i, sheets)
-                        if (!last.ok) break
-                    }
-                    last
+                    if (fmt == "image/jpeg") {
+                        for (i in 0 until sheets) {
+                            last = sendOne(ctx, printer, caps, renderer, s, jobName, fmt, spool, progress, i, sheets)
+                            if (!last.ok) break
+                        }
+                    } else last = sendOne(ctx, printer, caps, renderer, s, jobName, fmt, spool, progress)
+                    if (last.ok) return last
+                    errors.add("$label: ${last.message}")
+                } catch (e: Exception) {
+                    errors.add("$label: ${e.message ?: e.javaClass.simpleName}")
                 }
             }
-        } catch (e: Exception) {
-            return Result(false, "No se pudo imprimir: ${e.message ?: e.javaClass.simpleName}")
+            return Result(false, "La impresora no aceptó el trabajo. " + errors.joinToString(" | "))
         } finally {
             spool.delete()
         }
@@ -67,12 +79,23 @@ object PrintJob {
         progress("Enviando a ${printer.name}…", 0f)
         val header = jobHeader(printer, caps, s, format, if (onlySheet >= 0) "$jobName (${onlySheet + 1}/$jpegTotal)" else jobName)
         val resp = IppClient.sendJob(printer, header, spool) { progress("Enviando a ${printer.name}…", it) }
-        return if (resp.ok) {
-            val jobId = resp.attrs(IppTag.JOB)["job-id"]?.firstOrNull()
-            Result(true, "Enviado a ${printer.name}" + (jobId?.let { " (trabajo $it)" } ?: "") + " · $total hoja(s)")
-        } else {
-            Result(false, "La impresora rechazó el trabajo: ${resp.describeStatus()}")
+        if (!resp.ok) return Result(false, "rechazado ${resp.describeStatus()}")
+        val jobId = resp.attrs(IppTag.JOB)["job-id"]?.firstOrNull() as? Int
+        if (jobId != null) {
+            // Esperar hasta ver que la impresora lo procesa o lo aborta (hasta ~90 s).
+            val end = System.currentTimeMillis() + 90_000
+            while (System.currentTimeMillis() < end) {
+                val st = IppClient.jobState(printer, jobId) ?: break
+                when (st.first) {
+                    8, 7 -> return Result(false, "la impresora ${if (st.first == 8) "abortó" else "canceló"} el trabajo (${st.second.ifEmpty { "sin motivo" }})")
+                    9 -> break
+                    6 -> return Result(false, "trabajo detenido (${st.second})")
+                }
+                progress("La impresora está procesando…", 1f)
+                Thread.sleep(1500)
+            }
         }
+        return Result(true, "Enviado a ${printer.name}" + (jobId?.let { " (trabajo $it)" } ?: "") + " · $total hoja(s)")
     }
 
     fun jobHeader(printer: Printer, caps: PrinterCaps?, s: PrintSettings, format: String, jobName: String): ByteArray {

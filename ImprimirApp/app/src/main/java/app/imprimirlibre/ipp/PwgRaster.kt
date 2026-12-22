@@ -40,6 +40,7 @@ class PwgRasterWriter(private val out: OutputStream) {
         u32(420, if (p.gray) 1 else 3)
         u32(452, p.totalPages)
         u32(456, 1); u32(460, 1)
+        u32(464, 0); u32(468, 0); u32(472, p.widthPx); u32(476, p.heightPx)
         str(1732, p.mediaName)
         out.write(h.array())
     }
