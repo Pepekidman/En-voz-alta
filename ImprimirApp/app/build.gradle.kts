@@ -11,14 +11,22 @@ android {
         applicationId = "app.imprimirlibre"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "1.4"
+    }
+    signingConfigs {
+        create("fija") {
+            storeFile = file("imprimir-libre.jks")
+            storePassword = "imprimirlibre"
+            keyAlias = "imprimir"
+            keyPassword = "imprimirlibre"
+        }
     }
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Firmado con la clave de depuración para poder instalar el APK directamente.
-            signingConfig = signingConfigs.getByName("debug")
+            // Firmado con una clave fija incluida en el repositorio para poder instalar el APK directamente.
+            signingConfig = signingConfigs.getByName("fija")
         }
     }
     compileOptions {

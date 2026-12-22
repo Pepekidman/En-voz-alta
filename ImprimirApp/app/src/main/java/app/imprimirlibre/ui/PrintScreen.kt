@@ -72,7 +72,7 @@ fun PrintScreen(vm: PrintViewModel, onPick: () -> Unit) {
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text("Imprimir Libre  v1.3", color = Color.White) },
+                    title = { Text("Imprimir Libre  v1.4", color = Color.White) },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Blue)
                 )
             },
