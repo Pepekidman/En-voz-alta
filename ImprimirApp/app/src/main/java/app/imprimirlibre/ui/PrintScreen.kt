@@ -72,7 +72,7 @@ fun PrintScreen(vm: PrintViewModel, onPick: () -> Unit) {
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text("Imprimir Libre", color = Color.White) },
+                    title = { Text("Imprimir Libre  v1.3", color = Color.White) },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Blue)
                 )
             },
@@ -136,6 +136,7 @@ private fun PrinterCard(vm: PrintViewModel) {
                 ).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall
             )
+            Text("Formatos que acepta: " + c.formats.joinToString().ifEmpty { "(no informa)" }, style = MaterialTheme.typography.bodySmall)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { vm.search() }) { Text(if (vm.searching) "Buscando…" else "Buscar de nuevo") }
