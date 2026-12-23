@@ -137,6 +137,26 @@ class CieloTest {
         }
     }
 
+    @Test fun widget_colocadoMuestraLoGuardadoYSeRedibuja() {
+        val app = RuntimeEnvironment.getApplication()
+        val z = ZoneId.of("UTC")
+        val shift = nowSec() - LocalDate.of(2026, 12, 23).atTime(14, 20).atZone(z).toEpochSecond()
+        // Corre el pronóstico simulado (días enteros) hasta hoy.
+        val json = Regex("\\b1[78]\\d{8}\\b").replace(sample("UTC").first) { (it.value.toLong() + Math.floorDiv(shift, 86400L) * 86400).toString() }
+        fun guardar(ciudad: String) = File(app.filesDir, "clima.json").writeText(
+            JSONObject().put("p", JSONObject().put("n", ciudad).put("la", 1.0).put("lo", 2.0)).put("t", nowSec()).put("w", json).toString())
+        // Robolectric no ejecuta el inicializador automático de WorkManager.
+        androidx.work.WorkManager.initialize(app, androidx.work.Configuration.Builder().build())
+        guardar("Rosario")
+        val m = shadowOf(android.appwidget.AppWidgetManager.getInstance(app))
+        val id = m.createWidget(WeatherWidget::class.java, R.layout.widget_medium)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Rosario", m.getViewFor(id).findViewById<TextView>(R.id.place).text.toString())
+        guardar("Bogotá")
+        WeatherWidget.renderAll(app)
+        assertEquals("Bogotá", m.getViewFor(id).findViewById<TextView>(R.id.place).text.toString())
+    }
+
     private fun shot(name: String, ui: UiState, height: Int = 860) {
         RuntimeEnvironment.setQualifiers("+h${height}dp")
         Settings.Global.putFloat(RuntimeEnvironment.getApplication().contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
