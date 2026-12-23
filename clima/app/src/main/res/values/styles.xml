@@ -1,0 +1,20 @@
+<resources>
+    <style name="Theme.Cielo" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/fondo</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+    <color name="fondo">#16305C</color>
+    <style name="W" />
+    <style name="W.Text">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textColor">#FFFFFFFF</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:includeFontPadding">false</item>
+    </style>
+    <style name="W.Soft" parent="W.Text">
+        <item name="android:textColor">#D9FFFFFF</item>
+    </style>
+</resources>

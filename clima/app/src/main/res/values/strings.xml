@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Cielo</string>
+    <string name="widget_desc">Clima actual, próximas horas y próximos días</string>
+</resources>

@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_clear_day"
+    android:gravity="center_vertical"
+    android:orientation="vertical"
+    android:padding="12dp">
+<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal" >
+<LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" >
+<TextView style="@style/W.Text" android:id="@+id/place" android:textSize="13sp" android:text="Tu ubicación" android:fontFamily="sans-serif-medium" />
+<TextView style="@style/W.Text" android:id="@+id/temp" android:textSize="38sp" android:text="24°" android:fontFamily="sans-serif-light" />
+</LinearLayout>
+<LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="end">
+<ImageView android:id="@+id/icon" android:layout_width="32dp" android:layout_height="32dp" android:src="@drawable/ic_w_partly_day" android:importantForAccessibility="no"  />
+<TextView style="@style/W.Text" android:id="@+id/cond" android:textSize="12sp" android:text="Parcialmente nublado" android:maxWidth="160dp" />
+<TextView style="@style/W.Soft" android:id="@+id/range" android:textSize="12sp" android:text="Máx 26° · Mín 16°"  />
+</LinearLayout>
+</LinearLayout>
+<FrameLayout android:layout_width="1dp" android:layout_height="0dp" android:layout_weight="1" />
+<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal" >
+<LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center_horizontal">
+<TextView style="@style/W.Soft" android:id="@+id/h0_t" android:textSize="11sp" android:text="15 h"  />
+<ImageView android:id="@+id/h0_i" android:layout_width="22dp" android:layout_height="22dp" android:src="@drawable/ic_w_partly_day" android:importantForAccessibility="no" android:layout_marginVertical="2dp" />
+<TextView style="@style/W.Text" android:id="@+id/h0_v" android:textSize="13sp" android:text="24°" android:fontFamily="sans-serif-medium" />
+</LinearLayout>
+<LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center_horizontal">
+<TextView style="@style/W.Soft" android:id="@+id/h1_t" android:textSize="11sp" android:text="16 h"  />
+<ImageView android:id="@+id/h1_i" android:layout_width="22dp" android:layout_height="22dp" android:src="@drawable/ic_w_clear_day" android:importantForAccessibility="no" android:layout_marginVertical="2dp" />
+<TextView style="@style/W.Text" android:id="@+id/h1_v" android:textSize="13sp" android:text="24°" android:fontFamily="sans-serif-medium" />
+</LinearLayout>
+<LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center_horizontal">
+<TextView style="@style/W.Soft" android:id="@+id/h2_t" android:textSize="11sp" android:text="17 h"  />
+<ImageView android:id="@+id/h2_i" android:layout_width="22dp" android:layout_height="22dp" android:src="@drawable/ic_w_showers_day" android:importantForAccessibility="no" android:layout_marginVertical="2dp" />
+<TextView style="@style/W.Text" android:id="@+id/h2_v" android:textSize="13sp" android:text="23°" android:fontFamily="sans-serif-medium" />
+</LinearLayout>
+<LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center_horizontal">
+<TextView style="@style/W.Soft" android:id="@+id/h3_t" android:textSize="11sp" android:text="18 h"  />
+<ImageView android:id="@+id/h3_i" android:layout_width="22dp" android:layout_height="22dp" android:src="@drawable/ic_w_rain" android:importantForAccessibility="no" android:layout_marginVertical="2dp" />
+<TextView style="@style/W.Text" android:id="@+id/h3_v" android:textSize="13sp" android:text="22°" android:fontFamily="sans-serif-medium" />
+</LinearLayout>
+<LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center_horizontal">
+<TextView style="@style/W.Soft" android:id="@+id/h4_t" android:textSize="11sp" android:text="19 h"  />
+<ImageView android:id="@+id/h4_i" android:layout_width="22dp" android:layout_height="22dp" android:src="@drawable/ic_w_cloudy" android:importantForAccessibility="no" android:layout_marginVertical="2dp" />
+<TextView style="@style/W.Text" android:id="@+id/h4_v" android:textSize="13sp" android:text="20°" android:fontFamily="sans-serif-medium" />
+</LinearLayout>
+<LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center_horizontal">
+<TextView style="@style/W.Soft" android:id="@+id/h5_t" android:textSize="11sp" android:text="20 h"  />
+<ImageView android:id="@+id/h5_i" android:layout_width="22dp" android:layout_height="22dp" android:src="@drawable/ic_w_partly_night" android:importantForAccessibility="no" android:layout_marginVertical="2dp" />
+<TextView style="@style/W.Text" android:id="@+id/h5_v" android:textSize="13sp" android:text="19°" android:fontFamily="sans-serif-medium" />
+</LinearLayout>
+</LinearLayout>
+</LinearLayout>

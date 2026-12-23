@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/bg_clear_day"
+    android:gravity="center_vertical"
+    android:orientation="vertical"
+    android:padding="12dp">
+<TextView style="@style/W.Text" android:id="@+id/place" android:textSize="12sp" android:text="Tu ubicación" android:fontFamily="sans-serif-medium" />
+<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal" >
+<LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical" >
+<TextView style="@style/W.Text" android:id="@+id/temp" android:textSize="36sp" android:text="24°" android:fontFamily="sans-serif-light" />
+</LinearLayout>
+<ImageView android:id="@+id/icon" android:layout_width="38dp" android:layout_height="38dp" android:src="@drawable/ic_w_partly_day" android:importantForAccessibility="no"  />
+</LinearLayout>
+<TextView style="@style/W.Text" android:id="@+id/cond" android:textSize="12sp" android:text="Parcialmente nublado"  />
+<TextView style="@style/W.Soft" android:id="@+id/range" android:textSize="11sp" android:text="Máx 26° · Mín 16°"  />
+</LinearLayout>
